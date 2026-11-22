@@ -1,6 +1,6 @@
 # 006 · Infinite feed with FlashList, pagination and optimistic likes
 
-**Stack:** React Native · **Week:** 4 · **Status:** in progress
+**Stack:** React Native · **Week:** 4 · **Status:** done
 
 ## Problem
 Social and marketplace feeds load in pages while new items keep arriving at the top. Offset pagination repeats or skips rows when that happens, and long lists drop frames on mid-range phones. This POC builds a feed that pages correctly under inserts and stays smooth as it grows.
@@ -138,4 +138,4 @@ Clips land in `docs/media/` as `feed-<list>-<platform>.mp4` plus a 360 px GIF fo
 - [x] Thu: Memoized rows, getItemType, measure with Perf Monitor
 - [x] Fri: Jest + RNTL tests for pagination and rollback
 - [x] Sat: README with FlatList vs FlashList comparison and screen recording
-- [ ] Sun: weekly review in DEVLOG.md
+- [x] Sun: weekly review in DEVLOG.md
