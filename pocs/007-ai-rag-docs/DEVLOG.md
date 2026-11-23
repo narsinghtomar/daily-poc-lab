@@ -1,0 +1,3 @@
+# Devlog · 007
+
+- 2026-11-23 (W5 Mon): Set up RAG docs POC with sample handbook corpus and markdown loader

@@ -1,0 +1,14 @@
+{
+  "name": "poc-007-ai-rag-docs",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Retrieval-augmented answers over a folder of markdown docs, with chunk-level citations",
+  "main": "src/index.js",
+  "bin": { "rag-docs": "cli.js" },
+  "scripts": {
+    "test": "node --test",
+    "docs:list": "node cli.js list"
+  },
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}
