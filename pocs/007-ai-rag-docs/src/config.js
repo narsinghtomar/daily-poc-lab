@@ -21,6 +21,7 @@ function loadConfig(env = process.env) {
   return Object.freeze({
     docsDir: path.resolve(ROOT, env.RAG_DOCS_DIR || 'docs'),
     maxFileBytes: positiveInt(env.RAG_MAX_FILE_BYTES, 256 * 1024, 'RAG_MAX_FILE_BYTES'),
+    chunkMaxChars: positiveInt(env.RAG_CHUNK_MAX_CHARS, 1200, 'RAG_CHUNK_MAX_CHARS'),
   });
 }
 
