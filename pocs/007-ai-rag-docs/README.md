@@ -13,6 +13,12 @@ and refuses when the docs do not cover the question.
 - A heading-aware chunker (`src/chunkMarkdown.js`) that cuts each doc into one chunk per heading section, keeps fenced code blocks whole (headings inside fences are ignored), and splits oversized sections on paragraph then word boundaries up to `RAG_CHUNK_MAX_CHARS`
 - Chunk metadata built for citations: stable id (`operations/rollbacks.md#how-to-roll-back`, `~n` suffix when a section is split), heading path breadcrumb, 1-based source line range, char count, rough token estimate and content hash
 - `embeddingText(chunk)` prefixes the breadcrumb (`Rollbacks > How to roll back`) so short chunks still carry their topic into the embedding
+- Pluggable embedders (`src/embeddings.js`) behind one `{ model, dims, embed(texts) }` shape, all returning L2-normalised vectors:
+  - `hash` (default): offline hashing-trick embedder over word unigrams and bigrams with sublinear TF and corpus IDF (`fit`), deterministic and dependency-free
+  - `http`: any embeddings endpoint that takes `{ model, input[] }`, with batching, response-order fixing, size checks and the API key read from the environment
+- An in-memory vector store (`src/vectorStore.js`): exact brute-force cosine search (a dot product on normalised vectors), top-k, a min-score cutoff for off-topic queries, and stable tie-breaking
+- `buildIndex` caches vectors by `<model>:<chunk hash>`, so a rebuild only re-embeds chunks whose text changed
+- `yarn search "<question>"` prints the top chunks with score, `file:lines` citation and heading path
 - Env-driven config with validation (`src/config.js`, see `.env.example`)
 - Zero runtime dependencies; tests use the built-in `node:test` runner
 
@@ -22,6 +28,14 @@ cd pocs/007-ai-rag-docs
 yarn test          # unit tests (node:test)
 yarn docs:list     # list loaded docs with size, content hash and title
 yarn docs:chunks   # list chunks with id, source lines, size and heading path
+yarn search "what happens to database migrations on rollback"
+
+# optional: tune retrieval
+RAG_TOP_K=3 RAG_MIN_SCORE=0.2 yarn search "who gets paged"
+
+# optional: use a hosted embeddings endpoint (key stays in your shell, never in git)
+RAG_EMBED_PROVIDER=http RAG_EMBED_URL=https://your-endpoint/v1/embeddings \
+  RAG_EMBED_MODEL=your-model RAG_EMBED_API_KEY=... yarn search "how long does a rollback take"
 
 # optional: smaller chunks
 RAG_CHUNK_MAX_CHARS=300 yarn docs:chunks
@@ -30,10 +44,13 @@ RAG_CHUNK_MAX_CHARS=300 yarn docs:chunks
 RAG_DOCS_DIR=/path/to/markdown yarn docs:list
 ```
 
-Requires Node 20+. No install step yet (no dependencies).
+Requires Node 20+. No install step (no dependencies).
 
 ## What I'd do in production
-- Use the content hash to re-embed only changed docs instead of the whole corpus
+- Use a semantic embedding model: the hash embedder is lexical, so "how long does a rollback take" misses a chunk that says "completes in about 90 seconds"
+- Persist vectors (sqlite-vec or pgvector) and switch to an ANN index (HNSW) once the corpus outgrows a linear scan; keep the content-hash cache so only changed chunks are re-embedded
+- Version the index by embedding model and refuse to mix vectors from different models
+- Combine vector scores with BM25 (hybrid search) and add a reranker over the top 20
 - Load docs from the source of truth (git repo or CMS webhook) rather than a local folder
 - Count real tokens with the embedding model's tokenizer instead of the chars/4 estimate, and add a small overlap between split parts of one section
 - Merge tiny adjacent sections under the same parent so a two-line section is not a weak retrieval unit on its own
@@ -43,12 +60,15 @@ Requires Node 20+. No install step yet (no dependencies).
 - Citation ids are relative paths, so they stay stable across machines and map straight back to a file
 - Chunking on headings follows the author's own topic boundaries, so a retrieved chunk answers one thing and its heading path doubles as a human-readable citation
 - Line ranges let an answer link to the exact lines it came from, not just the page
-- Hashing content up front makes incremental re-indexing cheap later in the week
+- Hashing content up front makes incremental re-indexing cheap: the vector cache is keyed by model plus chunk hash
+- Normalising every vector at embed time turns cosine similarity into a dot product, so search is one multiply-add loop per chunk
+- Brute-force search is exact and fine for thousands of chunks; ANN indexes trade a little recall for speed at larger scale
+- A min-score cutoff is the first hallucination guardrail: if nothing clears it, there is nothing to cite and the answer step should refuse
 
 ## Daily plan
 - [x] Mon: Project setup, sample docs folder
 - [x] Tue: Markdown chunker (heading aware) + chunk metadata
-- [ ] Wed: Embeddings + in-memory cosine search (or sqlite-vec)
+- [x] Wed: Embeddings + in-memory cosine search (or sqlite-vec)
 - [ ] Thu: Answer endpoint that cites chunk sources, refuses if no match
 - [ ] Fri: Eval set of 10 Q&A pairs, report hit rate
 - [ ] Sat: README on chunk size, top-k and hallucination guardrails

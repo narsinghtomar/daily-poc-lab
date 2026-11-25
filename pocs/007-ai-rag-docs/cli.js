@@ -4,6 +4,8 @@
 const { loadConfig } = require('./src/config');
 const { loadDocs } = require('./src/loadDocs');
 const { chunkDocs } = require('./src/chunkMarkdown');
+const { createEmbedder } = require('./src/embeddings');
+const { buildIndex, search: searchIndex } = require('./src/vectorStore');
 
 async function list() {
   const config = loadConfig();
@@ -24,13 +26,30 @@ async function chunks() {
   console.log(`\n${all.length} chunk(s) from ${docs.length} doc(s), max ${config.chunkMaxChars} chars`);
 }
 
-const commands = { list, chunks };
-const [cmd] = process.argv.slice(2);
+async function search(query) {
+  if (!query) throw new Error('Usage: rag-docs search "<question>"');
+  const config = loadConfig();
+  const { docs } = await loadDocs(config.docsDir, config);
+  const embedder = createEmbedder(config);
+  const started = Date.now();
+  const { store } = await buildIndex(chunkDocs(docs, { maxChars: config.chunkMaxChars }), embedder);
+  const indexMs = Date.now() - started;
+  const results = await searchIndex(store, embedder, query, { topK: config.topK, minScore: config.minScore });
+  if (!results.length) console.log(`No chunk scored above ${config.minScore}.`);
+  for (const { chunk, score } of results) {
+    console.log(`${score.toFixed(3)}  ${chunk.docId}:${chunk.startLine}-${chunk.endLine}  ${chunk.headingPath.join(' > ')}`);
+    console.log(`       ${chunk.text.replace(/\s+/g, ' ').slice(0, 110)}`);
+  }
+  console.log(`\n${store.size} chunk(s) indexed with ${embedder.model} in ${indexMs} ms, top ${config.topK}, min score ${config.minScore}`);
+}
+
+const commands = { list, chunks, search };
+const [cmd, ...rest] = process.argv.slice(2);
 if (!commands[cmd]) {
-  console.log('Usage: rag-docs <list|chunks>');
+  console.log('Usage: rag-docs <list|chunks|search "<question>">');
   process.exit(cmd ? 1 : 0);
 }
-commands[cmd]().catch((err) => {
+commands[cmd](rest.join(' ').trim()).catch((err) => {
   console.error(err.message);
   process.exit(1);
 });

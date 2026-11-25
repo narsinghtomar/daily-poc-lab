@@ -4,4 +4,6 @@ module.exports = {
   ...require('./config'),
   ...require('./loadDocs'),
   ...require('./chunkMarkdown'),
+  ...require('./embeddings'),
+  ...require('./vectorStore'),
 };

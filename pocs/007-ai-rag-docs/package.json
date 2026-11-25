@@ -8,7 +8,8 @@
   "scripts": {
     "test": "node --test",
     "docs:list": "node cli.js list",
-    "docs:chunks": "node cli.js chunks"
+    "docs:chunks": "node cli.js chunks",
+    "search": "node cli.js search"
   },
   "engines": { "node": ">=20" },
   "license": "MIT"
