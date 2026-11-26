@@ -19,6 +19,15 @@ and refuses when the docs do not cover the question.
 - An in-memory vector store (`src/vectorStore.js`): exact brute-force cosine search (a dot product on normalised vectors), top-k, a min-score cutoff for off-topic queries, and stable tie-breaking
 - `buildIndex` caches vectors by `<model>:<chunk hash>`, so a rebuild only re-embeds chunks whose text changed
 - `yarn search "<question>"` prints the top chunks with score, `file:lines` citation and heading path
+- An answer pipeline (`src/answer.js`): retrieve, generate, then verify. An answer is returned only if it cites at least one source and every `[n]` points at a retrieved chunk; otherwise the caller gets a refusal with a reason:
+  - `no_match`: nothing cleared `RAG_MIN_SCORE`, so the generator is never called
+  - `not_in_sources`: the generator replied `NO_ANSWER` (the retrieved chunks do not cover the question)
+  - `uncited`: the generator produced text with no citation, or cited a source number it was not given
+- Pluggable generators behind one `{ name, generate(question, sources) }` shape:
+  - `extractive` (default): offline and deterministic; quotes the sentences from retrieved chunks that cover the most question terms and cites each one, so it cannot invent text
+  - `http`: any chat-completions endpoint, with a grounded prompt (numbered sources, cite every sentence, reply `NO_ANSWER` when unsure), temperature 0, a request timeout and the key read from the environment
+- Answer endpoint (`src/server.js`, `yarn serve`): `POST /answer { "question": "..." }` returns `{ answered, answer, citations[{ n, id, source, headingPath, score }], retrieved, reason? }`; a refusal is still a 200. JSON-only, 16 KB body limit, 500-char question limit, 4xx for bad input, generic 500 with server-side logging for anything unexpected, and `GET /health` with index stats
+- `src/engine.js` loads, chunks and indexes the docs once at startup and returns an `ask(question)` shared by the CLI and the server
 - Env-driven config with validation (`src/config.js`, see `.env.example`)
 - Zero runtime dependencies; tests use the built-in `node:test` runner
 
@@ -32,6 +41,20 @@ yarn search "what happens to database migrations on rollback"
 
 # optional: tune retrieval
 RAG_TOP_K=3 RAG_MIN_SCORE=0.2 yarn search "who gets paged"
+
+# answer with citations (or a refusal) from the CLI
+yarn ask "who gets paged when on-call does not acknowledge"
+yarn ask "pizza dough recipe"        # refuses: no_match
+
+# answer endpoint on http://localhost:3007 (RAG_PORT to change)
+yarn serve
+curl -s -X POST localhost:3007/answer -H 'content-type: application/json' \
+  -d '{"question":"what happens to database migrations on rollback"}'
+curl -s localhost:3007/health
+
+# optional: generate answers with a hosted chat model instead of extraction
+RAG_GEN_PROVIDER=http RAG_GEN_URL=https://your-endpoint/v1/chat/completions \
+  RAG_GEN_MODEL=your-model RAG_GEN_API_KEY=... yarn serve
 
 # optional: use a hosted embeddings endpoint (key stays in your shell, never in git)
 RAG_EMBED_PROVIDER=http RAG_EMBED_URL=https://your-endpoint/v1/embeddings \
@@ -54,6 +77,9 @@ Requires Node 20+. No install step (no dependencies).
 - Load docs from the source of truth (git repo or CMS webhook) rather than a local folder
 - Count real tokens with the embedding model's tokenizer instead of the chars/4 estimate, and add a small overlap between split parts of one section
 - Merge tiny adjacent sections under the same parent so a two-line section is not a weak retrieval unit on its own
+- Check that each cited sentence is actually supported by its source (an NLI or overlap check), not just that the citation number is valid
+- Stream the generated answer and add rate limiting, auth and request ids to the endpoint
+- Log refusals by reason: a cluster of `no_match` questions is a list of docs that need writing
 - Enforce per-doc access control so retrieval never cites a page the caller cannot read
 
 ## Interview talking points
@@ -63,13 +89,17 @@ Requires Node 20+. No install step (no dependencies).
 - Hashing content up front makes incremental re-indexing cheap: the vector cache is keyed by model plus chunk hash
 - Normalising every vector at embed time turns cosine similarity into a dot product, so search is one multiply-add loop per chunk
 - Brute-force search is exact and fine for thousands of chunks; ANN indexes trade a little recall for speed at larger scale
-- A min-score cutoff is the first hallucination guardrail: if nothing clears it, there is nothing to cite and the answer step should refuse
+- A min-score cutoff is the first hallucination guardrail: if nothing clears it, there is nothing to cite and the answer step refuses without calling the generator
+- Citations are verified after generation, not trusted: an uncited answer or one citing a source the model was never given is turned into a refusal
+- Refusals carry a machine-readable reason, so the client can show "not covered" differently from an error and the team can track doc gaps
+- Refusing is a 200, not a 404 or 500: the request succeeded, the knowledge base just does not cover it
+- The extractive generator is a useful baseline: it cannot hallucinate, so any wrong answer it gives is a retrieval problem, which isolates retrieval quality before adding an LLM
 
 ## Daily plan
 - [x] Mon: Project setup, sample docs folder
 - [x] Tue: Markdown chunker (heading aware) + chunk metadata
 - [x] Wed: Embeddings + in-memory cosine search (or sqlite-vec)
-- [ ] Thu: Answer endpoint that cites chunk sources, refuses if no match
+- [x] Thu: Answer endpoint that cites chunk sources, refuses if no match
 - [ ] Fri: Eval set of 10 Q&A pairs, report hit rate
 - [ ] Sat: README on chunk size, top-k and hallucination guardrails
 - [ ] Sun: weekly review in DEVLOG.md

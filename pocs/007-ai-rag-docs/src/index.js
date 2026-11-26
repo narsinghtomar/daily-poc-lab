@@ -6,4 +6,7 @@ module.exports = {
   ...require('./chunkMarkdown'),
   ...require('./embeddings'),
   ...require('./vectorStore'),
+  ...require('./answer'),
+  ...require('./engine'),
+  ...require('./server'),
 };

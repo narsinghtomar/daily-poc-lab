@@ -6,6 +6,8 @@ const { loadDocs } = require('./src/loadDocs');
 const { chunkDocs } = require('./src/chunkMarkdown');
 const { createEmbedder } = require('./src/embeddings');
 const { buildIndex, search: searchIndex } = require('./src/vectorStore');
+const { createEngine } = require('./src/engine');
+const { createServer } = require('./src/server');
 
 async function list() {
   const config = loadConfig();
@@ -43,10 +45,33 @@ async function search(query) {
   console.log(`\n${store.size} chunk(s) indexed with ${embedder.model} in ${indexMs} ms, top ${config.topK}, min score ${config.minScore}`);
 }
 
-const commands = { list, chunks, search };
+async function ask(question) {
+  if (!question) throw new Error('Usage: rag-docs ask "<question>"');
+  const { ask: answer, info } = await createEngine(loadConfig());
+  const result = await answer(question);
+  console.log(result.answered ? result.answer : `Refused (${result.reason}): ${result.answer}`);
+  if (result.citations.length) console.log('\nSources:');
+  for (const c of result.citations) console.log(`  [${c.n}] ${c.source}  ${c.headingPath.join(' > ')}  (score ${c.score})`);
+  console.log(`\n${info.chunks} chunk(s), ${info.embedder}, generator ${info.generator}, ${result.retrieved.length} retrieved`);
+}
+
+async function serve() {
+  const config = loadConfig();
+  const { ask: answer, info } = await createEngine(config);
+  const server = createServer({ ask: answer, info });
+  server.listen(config.port, () => {
+    console.log(`Indexed ${info.chunks} chunk(s) from ${info.docs} doc(s) in ${info.indexMs} ms`);
+    console.log(`POST http://localhost:${config.port}/answer  { "question": "..." }`);
+  });
+  const stop = () => server.close(() => process.exit(0));
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}
+
+const commands = { list, chunks, search, ask, serve };
 const [cmd, ...rest] = process.argv.slice(2);
 if (!commands[cmd]) {
-  console.log('Usage: rag-docs <list|chunks|search "<question>">');
+  console.log('Usage: rag-docs <list|chunks|search "<question>"|ask "<question>"|serve>');
   process.exit(cmd ? 1 : 0);
 }
 commands[cmd](rest.join(' ').trim()).catch((err) => {

@@ -9,7 +9,9 @@
     "test": "node --test",
     "docs:list": "node cli.js list",
     "docs:chunks": "node cli.js chunks",
-    "search": "node cli.js search"
+    "search": "node cli.js search",
+    "ask": "node cli.js ask",
+    "serve": "node cli.js serve"
   },
   "engines": { "node": ">=20" },
   "license": "MIT"

@@ -3,3 +3,4 @@
 - 2026-11-23 (W5 Mon): Set up RAG docs POC with sample handbook corpus and markdown loader
 - 2026-11-24 (W5 Tue): Add heading-aware markdown chunker with citation metadata
 - 2026-11-25 (W5 Wed): Add pluggable embeddings and in-memory cosine search with a content-hash cache
+- 2026-11-26 (W5 Thu): Add cited answer endpoint that refuses when the docs have no match

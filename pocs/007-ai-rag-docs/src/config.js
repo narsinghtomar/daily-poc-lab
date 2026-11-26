@@ -36,6 +36,11 @@ function loadConfig(env = process.env) {
     embedApiKey: env.RAG_EMBED_API_KEY || '',
     topK: positiveInt(env.RAG_TOP_K, 5, 'RAG_TOP_K'),
     minScore: scoreInRange(env.RAG_MIN_SCORE, 0.1, 'RAG_MIN_SCORE'),
+    genProvider: env.RAG_GEN_PROVIDER || 'extractive',
+    genUrl: env.RAG_GEN_URL || '',
+    genModel: env.RAG_GEN_MODEL || '',
+    genApiKey: env.RAG_GEN_API_KEY || '',
+    port: positiveInt(env.RAG_PORT, 3007, 'RAG_PORT'),
   });
 }
 
