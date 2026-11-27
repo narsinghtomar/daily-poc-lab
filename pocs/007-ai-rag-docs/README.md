@@ -28,6 +28,13 @@ and refuses when the docs do not cover the question.
   - `http`: any chat-completions endpoint, with a grounded prompt (numbered sources, cite every sentence, reply `NO_ANSWER` when unsure), temperature 0, a request timeout and the key read from the environment
 - Answer endpoint (`src/server.js`, `yarn serve`): `POST /answer { "question": "..." }` returns `{ answered, answer, citations[{ n, id, source, headingPath, score }], retrieved, reason? }`; a refusal is still a 200. JSON-only, 16 KB body limit, 500-char question limit, 4xx for bad input, generic 500 with server-side logging for anything unexpected, and `GET /health` with index stats
 - `src/engine.js` loads, chunks and indexes the docs once at startup and returns an `ask(question)` shared by the CLI and the server
+- An eval set (`eval/qa.json`): 10 hand-written questions, each with the chunk id(s) that hold the answer and the facts a correct answer must state
+- An eval runner (`src/evaluate.js`, `yarn eval`) that sends every question through the same `ask()` the server uses and reports:
+  - retrieval hit rate@k (an expected chunk is in the top k), hit@1 and MRR
+  - answer rate, citation accuracy (the answer cites an expected chunk) and answer accuracy (answered, cited the right chunk and stated every fact)
+  - one line per case: `HIT`/`MISS`, rank, and `correct`, `missing facts`, `wrong source` or the refusal reason
+  - `--json` for machine-readable output and `RAG_EVAL_MIN_HIT_RATE` to fail the run (exit 1) below a threshold, so it can gate CI
+- Current baseline (hash embedder, extractive generator, top 5, min score 0.1): hit rate 80%, hit@1 70%, MRR 0.75, answer accuracy 70%. The two misses are paraphrases ("how long does a rollback take" vs "completes in about 90 seconds", "maximum number of replicas" vs "at most 50 replicas"), which is exactly where a lexical embedder fails
 - Env-driven config with validation (`src/config.js`, see `.env.example`)
 - Zero runtime dependencies; tests use the built-in `node:test` runner
 
@@ -45,6 +52,12 @@ RAG_TOP_K=3 RAG_MIN_SCORE=0.2 yarn search "who gets paged"
 # answer with citations (or a refusal) from the CLI
 yarn ask "who gets paged when on-call does not acknowledge"
 yarn ask "pizza dough recipe"        # refuses: no_match
+
+# eval: 10 Q&A pairs, prints hit rate, MRR and answer accuracy
+yarn eval
+yarn eval --json                       # full per-case report as JSON
+RAG_EVAL_MIN_HIT_RATE=0.8 yarn eval    # exit 1 if hit rate drops below 80% (CI gate)
+RAG_TOP_K=1 yarn eval                  # compare settings against the same questions
 
 # answer endpoint on http://localhost:3007 (RAG_PORT to change)
 yarn serve
@@ -79,6 +92,7 @@ Requires Node 20+. No install step (no dependencies).
 - Merge tiny adjacent sections under the same parent so a two-line section is not a weak retrieval unit on its own
 - Check that each cited sentence is actually supported by its source (an NLI or overlap check), not just that the citation number is valid
 - Stream the generated answer and add rate limiting, auth and request ids to the endpoint
+- Grow the eval set from real traffic (sampled questions plus a reviewer's expected chunk), add unanswerable questions to measure false answers, and track metrics per release
 - Log refusals by reason: a cluster of `no_match` questions is a list of docs that need writing
 - Enforce per-doc access control so retrieval never cites a page the caller cannot read
 
@@ -93,6 +107,10 @@ Requires Node 20+. No install step (no dependencies).
 - Citations are verified after generation, not trusted: an uncited answer or one citing a source the model was never given is turned into a refusal
 - Refusals carry a machine-readable reason, so the client can show "not covered" differently from an error and the team can track doc gaps
 - Refusing is a 200, not a 404 or 500: the request succeeded, the knowledge base just does not cover it
+- The eval scores retrieval and answers separately: a retrieval miss and a generation miss need different fixes, so one blended "accuracy" number hides the cause
+- Hit rate@k says whether the answer was reachable at all; MRR says how high it ranked, which matters once the prompt only fits the top few chunks
+- Expected answers are chunk ids plus required facts rather than exact text, so the eval works for both the extractive and an LLM generator
+- The eval runs the same `ask()` as production, so it measures the real pipeline including the min-score cutoff and citation checks
 - The extractive generator is a useful baseline: it cannot hallucinate, so any wrong answer it gives is a retrieval problem, which isolates retrieval quality before adding an LLM
 
 ## Daily plan
@@ -100,6 +118,6 @@ Requires Node 20+. No install step (no dependencies).
 - [x] Tue: Markdown chunker (heading aware) + chunk metadata
 - [x] Wed: Embeddings + in-memory cosine search (or sqlite-vec)
 - [x] Thu: Answer endpoint that cites chunk sources, refuses if no match
-- [ ] Fri: Eval set of 10 Q&A pairs, report hit rate
+- [x] Fri: Eval set of 10 Q&A pairs, report hit rate
 - [ ] Sat: README on chunk size, top-k and hallucination guardrails
 - [ ] Sun: weekly review in DEVLOG.md

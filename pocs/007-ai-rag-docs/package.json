@@ -11,6 +11,7 @@
     "docs:chunks": "node cli.js chunks",
     "search": "node cli.js search",
     "ask": "node cli.js ask",
+    "eval": "node cli.js eval",
     "serve": "node cli.js serve"
   },
   "engines": { "node": ">=20" },

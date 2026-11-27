@@ -8,6 +8,7 @@ const { createEmbedder } = require('./src/embeddings');
 const { buildIndex, search: searchIndex } = require('./src/vectorStore');
 const { createEngine } = require('./src/engine');
 const { createServer } = require('./src/server');
+const { loadEvalSet, runEval, formatReport } = require('./src/evaluate');
 
 async function list() {
   const config = loadConfig();
@@ -55,6 +56,23 @@ async function ask(question) {
   console.log(`\n${info.chunks} chunk(s), ${info.embedder}, generator ${info.generator}, ${result.retrieved.length} retrieved`);
 }
 
+async function evaluate(flags) {
+  const config = loadConfig();
+  if (config.evalMinHitRate < 0) throw new Error('RAG_EVAL_MIN_HIT_RATE must be between 0 and 1');
+  const cases = await loadEvalSet(config.evalFile);
+  const { ask: answer, info } = await createEngine(config);
+  const report = await runEval({ cases, ask: answer });
+  if (flags === '--json') console.log(JSON.stringify({ config: { ...info, topK: config.topK, minScore: config.minScore }, ...report }, null, 2));
+  else {
+    console.log(formatReport(report, { topK: config.topK }));
+    console.log(`${info.chunks} chunk(s), ${info.embedder}, generator ${info.generator}, min score ${config.minScore}`);
+  }
+  if (report.summary.hitRate < config.evalMinHitRate) {
+    console.error(`Hit rate ${report.summary.hitRate} is below RAG_EVAL_MIN_HIT_RATE=${config.evalMinHitRate}`);
+    process.exitCode = 1;
+  }
+}
+
 async function serve() {
   const config = loadConfig();
   const { ask: answer, info } = await createEngine(config);
@@ -68,10 +86,10 @@ async function serve() {
   process.on('SIGTERM', stop);
 }
 
-const commands = { list, chunks, search, ask, serve };
+const commands = { list, chunks, search, ask, eval: evaluate, serve };
 const [cmd, ...rest] = process.argv.slice(2);
 if (!commands[cmd]) {
-  console.log('Usage: rag-docs <list|chunks|search "<question>"|ask "<question>"|serve>');
+  console.log('Usage: rag-docs <list|chunks|search "<question>"|ask "<question>"|eval [--json]|serve>');
   process.exit(cmd ? 1 : 0);
 }
 commands[cmd](rest.join(' ').trim()).catch((err) => {

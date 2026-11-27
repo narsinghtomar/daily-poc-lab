@@ -8,5 +8,6 @@ module.exports = {
   ...require('./vectorStore'),
   ...require('./answer'),
   ...require('./engine'),
+  ...require('./evaluate'),
   ...require('./server'),
 };

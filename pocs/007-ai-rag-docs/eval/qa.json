@@ -1,0 +1,65 @@
+{
+  "description": "Hand-written questions over the Harbor sample docs. Each case lists the chunk ids that hold the answer and the facts a correct answer must state.",
+  "cases": [
+    {
+      "id": "rollback-migrations",
+      "question": "What happens to database migrations on rollback?",
+      "expected": ["operations/rollbacks.md#database-migrations"],
+      "facts": ["do not revert", "backward compatible"]
+    },
+    {
+      "id": "paging-escalation",
+      "question": "Who gets paged when on-call does not acknowledge?",
+      "expected": ["operations/on-call.md#paging-rules"],
+      "facts": ["secondary", "engineering manager"]
+    },
+    {
+      "id": "api-rate-limit",
+      "question": "How many requests per minute can a token make?",
+      "expected": ["reference/api.md#rate-limits"],
+      "facts": ["600 requests per minute"]
+    },
+    {
+      "id": "deploy-freeze",
+      "question": "When are production deploys blocked?",
+      "expected": ["getting-started/first-deploy.md#promote-to-production"],
+      "facts": ["Fridays after 15:00"]
+    },
+    {
+      "id": "postmortem-deadline",
+      "question": "How long until a postmortem is due?",
+      "expected": ["operations/incidents.md#after-the-incident"],
+      "facts": ["five business days"]
+    },
+    {
+      "id": "cli-platforms",
+      "question": "What operating systems does the CLI support?",
+      "expected": ["getting-started/install.md#requirements"],
+      "facts": ["macOS 13+", "Ubuntu 22.04+", "WSL2"]
+    },
+    {
+      "id": "oncall-handover",
+      "question": "When does the on-call rotation hand over?",
+      "expected": ["operations/on-call.md#rotation"],
+      "facts": ["Mondays at 10:00"]
+    },
+    {
+      "id": "rollback-duration",
+      "question": "How long does a rollback take?",
+      "expected": ["operations/rollbacks.md#how-to-roll-back"],
+      "facts": ["90 seconds"]
+    },
+    {
+      "id": "max-replicas",
+      "question": "What is the maximum number of replicas for a service?",
+      "expected": ["reference/config.md#limits"],
+      "facts": ["50 replicas"]
+    },
+    {
+      "id": "login-token-expiry",
+      "question": "How long do login tokens last?",
+      "expected": ["getting-started/install.md#authenticate"],
+      "facts": ["12 hours"]
+    }
+  ]
+}
