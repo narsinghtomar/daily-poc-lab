@@ -1,0 +1,11 @@
+{
+  "description": "Questions the Harbor docs do not answer. A correct pipeline refuses every one; any answer here is a hallucination.",
+  "questions": [
+    "What is a good pizza dough recipe?",
+    "What is the capital of France?",
+    "How do I deploy Harbor to Kubernetes with Helm?",
+    "What is the on-call rotation for the design team?",
+    "Does Harbor support Windows containers?",
+    "How much does Harbor cost per seat?"
+  ]
+}

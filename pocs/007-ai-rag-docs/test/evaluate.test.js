@@ -2,7 +2,19 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseEvalSet, loadEvalSet, scoreCase, summarize, runEval, formatReport } = require('../src/evaluate');
+const {
+  parseEvalSet,
+  loadEvalSet,
+  scoreCase,
+  summarize,
+  runEval,
+  formatReport,
+  loadUnanswerable,
+  runGuardrailCheck,
+  expandGrid,
+  runSweep,
+  formatSweep,
+} = require('../src/evaluate');
 const { createEngine } = require('../src/engine');
 const { loadConfig } = require('../src/config');
 const { loadDocs } = require('../src/loadDocs');
@@ -64,6 +76,15 @@ test('scoreCase treats a refusal as a miss when the chunk was not retrieved', ()
   assert.equal(s.correct, false);
 });
 
+test('scoreCase counts any split part of an expected section as a hit', () => {
+  const s = scoreCase(evalCase, answered('About 90 seconds [1].', ['a.md#x~2'], ['b.md#y', 'a.md#x~2']));
+  assert.equal(s.rank, 2);
+  assert.equal(s.citedExpected, true);
+  assert.equal(s.correct, true);
+  // a different section whose anchor only starts the same is not a match
+  assert.equal(scoreCase(evalCase, answered('x [1].', ['a.md#xy'], ['a.md#xy'])).hit, false);
+});
+
 test('summarize computes hit rate, hit@1, MRR and answer metrics', () => {
   const sum = summarize([
     { hit: true, rank: 1, reciprocalRank: 1, answered: true, citedExpected: true, correct: true },
@@ -115,4 +136,56 @@ test('the bundled eval set loads and its expected chunk ids exist in the sample 
   const { docs } = await loadDocs(config.docsDir, config);
   const ids = new Set(chunkDocs(docs, { maxChars: config.chunkMaxChars }).map((c) => c.id));
   for (const c of cases) for (const id of c.expected) assert.ok(ids.has(id), `${c.id}: unknown chunk ${id}`);
+});
+
+test('runGuardrailCheck splits refusals by reason and lists false answers', async () => {
+  const ask = async (q) => (q === 'a' ? refused('no_match') : q === 'b' ? refused('not_in_sources') : answered('oops [1].', ['x'], ['x']));
+  assert.deepEqual(await runGuardrailCheck({ questions: ['a', 'b', 'c'], ask }), {
+    questions: 3,
+    blocked: 1,
+    declined: 1,
+    falseAnswers: ['c'],
+  });
+});
+
+test('expandGrid returns every combination in a stable order', () => {
+  assert.deepEqual(expandGrid({ chunkMaxChars: [200, 400], topK: [1], minScore: [0, 0.1] }), [
+    { chunkMaxChars: 200, topK: 1, minScore: 0 },
+    { chunkMaxChars: 200, topK: 1, minScore: 0.1 },
+    { chunkMaxChars: 400, topK: 1, minScore: 0 },
+    { chunkMaxChars: 400, topK: 1, minScore: 0.1 },
+  ]);
+});
+
+test('runSweep builds one ask per setting and reports eval plus guardrail numbers', async () => {
+  const cases = parseEvalSet({ cases: [{ id: 'one', question: 'first', expected: ['a.md#x'] }] });
+  const settings = [];
+  const rows = await runSweep({
+    cases,
+    unanswerable: ['off topic'],
+    grid: { chunkMaxChars: [400], topK: [1, 3], minScore: [0.1] },
+    makeAsk: async (s) => {
+      settings.push(s);
+      // pretend a larger top-k lets the off-topic question slip through
+      return async (q) => (q === 'first' ? answered('ok [1].', ['a.md#x'], ['a.md#x']) : s.topK > 1 ? answered('x [1].', ['b'], ['b']) : refused('no_match'));
+    },
+  });
+  assert.equal(settings.length, 2);
+  assert.deepEqual(rows.map((r) => [r.topK, r.hitRate, r.blocked, r.falseAnswers]), [
+    [1, 1, 1, 0],
+    [3, 1, 0, 1],
+  ]);
+  const text = formatSweep(rows, { unanswerable: 1 });
+  assert.match(text.split('\n')[0], /chars +top_k +min +hit@k .*blocked\/1 +false_ans/);
+  assert.equal(text.split('\n').length, 3);
+});
+
+test('loadUnanswerable reads the bundled set and the default pipeline refuses most of it', async () => {
+  const config = loadConfig({});
+  const questions = await loadUnanswerable(config.unanswerableFile);
+  assert.ok(questions.length >= 5);
+  const { ask } = await createEngine(config);
+  const guard = await runGuardrailCheck({ questions, ask });
+  // Baseline: lexical retrieval lets topically close questions through. Raising this is a guardrail regression.
+  assert.ok(guard.falseAnswers.length <= 2, `false answers: ${guard.falseAnswers.join(' | ')}`);
 });

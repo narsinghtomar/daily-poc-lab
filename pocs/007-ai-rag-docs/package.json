@@ -12,6 +12,7 @@
     "search": "node cli.js search",
     "ask": "node cli.js ask",
     "eval": "node cli.js eval",
+    "eval:sweep": "node cli.js sweep",
     "serve": "node cli.js serve"
   },
   "engines": { "node": ">=20" },

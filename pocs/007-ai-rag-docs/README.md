@@ -34,6 +34,8 @@ and refuses when the docs do not cover the question.
   - answer rate, citation accuracy (the answer cites an expected chunk) and answer accuracy (answered, cited the right chunk and stated every fact)
   - one line per case: `HIT`/`MISS`, rank, and `correct`, `missing facts`, `wrong source` or the refusal reason
   - `--json` for machine-readable output and `RAG_EVAL_MIN_HIT_RATE` to fail the run (exit 1) below a threshold, so it can gate CI
+- Split sections (`#anchor~2`) count as their parent section when scoring, so smaller chunk sizes are compared fairly
+- A settings sweep (`yarn eval:sweep`) that runs the eval for every combination of chunk size, top-k and min score through the real `ask()`, plus a guardrail check over `eval/unanswerable.json` (6 questions the docs do not answer) that counts how many were blocked by the min-score cutoff and how many were answered anyway
 - Current baseline (hash embedder, extractive generator, top 5, min score 0.1): hit rate 80%, hit@1 70%, MRR 0.75, answer accuracy 70%. The two misses are paraphrases ("how long does a rollback take" vs "completes in about 90 seconds", "maximum number of replicas" vs "at most 50 replicas"), which is exactly where a lexical embedder fails
 - Env-driven config with validation (`src/config.js`, see `.env.example`)
 - Zero runtime dependencies; tests use the built-in `node:test` runner
@@ -59,6 +61,10 @@ yarn eval --json                       # full per-case report as JSON
 RAG_EVAL_MIN_HIT_RATE=0.8 yarn eval    # exit 1 if hit rate drops below 80% (CI gate)
 RAG_TOP_K=1 yarn eval                  # compare settings against the same questions
 
+# sweep chunk size x top-k x min score, with false answers on unanswerable questions
+yarn eval:sweep
+yarn eval:sweep --chars 200,1200 --k 3,5 --min 0.05,0.1,0.15
+
 # answer endpoint on http://localhost:3007 (RAG_PORT to change)
 yarn serve
 curl -s -X POST localhost:3007/answer -H 'content-type: application/json' \
@@ -82,6 +88,89 @@ RAG_DOCS_DIR=/path/to/markdown yarn docs:list
 
 Requires Node 20+. No install step (no dependencies).
 
+## Tuning: chunk size, top-k and hallucination guardrails
+Numbers below come from `yarn eval:sweep` (hash embedder, extractive generator, 10 answerable and 6
+unanswerable questions). The corpus is small, so treat them as directions, not benchmarks; the point is
+that every knob is measured against the same questions before it changes.
+
+### Chunk size (`RAG_CHUNK_MAX_CHARS`, default 1200)
+The chunker cuts on headings first, and `RAG_CHUNK_MAX_CHARS` is only a ceiling for oversized sections.
+Every section in the sample docs is under 400 characters, so 400 and 1200 produce the same 22 chunks.
+
+| max chars | chunks | hit@5 | answer accuracy |
+|---:|---:|---:|---:|
+| 100 | 50 | 70% | 50% |
+| 150 | 39 | 80% | 70% |
+| 200 | 29 | 80% | 60% |
+| 400 | 22 | 80% | 70% |
+| 1200 | 22 | 80% | 70% |
+
+(top 5, min score 0.1)
+
+- Too small: a fact gets separated from its subject. At 100 chars the paging-rules section splits so
+  the part that matches "does not acknowledge" is retrieved first, but "secondary" and "engineering
+  manager" sit in the next part, and the answer cites the right section without stating the facts.
+  Accuracy drops before hit rate does.
+- Too large: one chunk covers several topics, its vector is an average of all of them, and the
+  generator gets more unrelated text to quote or misread. It also costs prompt tokens per source.
+- Rule of thumb: let headings decide, and set the ceiling a little above the typical section (here
+  ~300 chars; for real docs and a semantic embedder, 800-1500 chars or 200-400 tokens is a common start).
+  Re-run the sweep when the docs or the embedder change, because the right size depends on both.
+- The heading breadcrumb is prepended to every chunk before embedding, so a short section like
+  "Compensation" still carries "On-call" into its vector; that is what keeps small chunks usable.
+
+### Top-k (`RAG_TOP_K`, default 5)
+
+| top-k | hit@k | hit@1 | MRR |
+|---:|---:|---:|---:|
+| 1 | 70% | 70% | 0.700 |
+| 3 | 80% | 70% | 0.750 |
+| 5 | 80% | 70% | 0.750 |
+
+(1200 chars, min score 0.1)
+
+- Recall is flat after k=3 here: the answers the embedder can find, it ranks near the top. The two
+  misses are paraphrases that no k fixes; they need a semantic embedder or hybrid search.
+- A bigger k raises recall but gives the generator more distractors and more chances to cite a loosely
+  related chunk. With an LLM it also costs tokens and latency on every request.
+- Default 5 keeps headroom for paraphrased questions at a small cost. With a reranker, retrieve ~20 and
+  pass the top 3-5 to the generator.
+- Watch hit@1 and MRR, not only hit@k: the extractive generator, and most LLMs, lean on the first source.
+
+### Hallucination guardrails
+The pipeline has four layers; each one is cheap and each one fails differently.
+
+1. **Min-score cutoff** (`RAG_MIN_SCORE`, default 0.1): if no chunk clears it, the answer is `no_match`
+   and the generator is never called. Nothing to cite means nothing to make up.
+2. **Grounded generation**: the LLM prompt allows only the numbered sources, asks for a citation on every
+   sentence and a literal `NO_ANSWER` when unsure, at temperature 0. The extractive generator can only
+   quote sentences that cover at least 30% of the question terms.
+3. **Citation verification**: after generation, an answer with no `[n]` or with a number that was not
+   in the sources becomes an `uncited` refusal. The model's citations are checked, never trusted.
+4. **Measured refusals**: every refusal carries a reason (`no_match`, `not_in_sources`, `uncited`) and
+   `eval/unanswerable.json` counts false answers on every sweep.
+
+The min score is a precision/recall trade-off, and the sweep shows it directly:
+
+| min score | hit@5 | answered (answerable) | blocked (of 6 unanswerable) | false answers |
+|---:|---:|---:|---:|---:|
+| 0 | 90% | 90% | 0 | 3 |
+| 0.1 | 80% | 80% | 4 | 2 |
+| 0.2 | 60% | 60% | 5 | 1 |
+
+(1200 chars, top 5)
+
+- 0.1 blocks 4 of 6 off-topic questions before generation while losing one answerable question.
+  0.2 blocks one more but drops a fifth of the real answers. Pick the threshold from this curve, per
+  embedder: cosine scores from a hash embedder and from a semantic model are not on the same scale.
+- The two false answers at 0.1 are the hard case: questions that are close to the docs but not covered.
+  "On-call rotation for the design team" gets the general rotation, and "Windows containers" gets the
+  CLI's Windows 11 support. Retrieval and citations are both valid; the answer just does not address
+  the question. A score cutoff cannot catch that. It needs a support check (does the cited sentence
+  entail an answer to the question?), an LLM told to reply `NO_ANSWER`, or a second-pass judge.
+- Prefer refusing to guessing: a refusal is a 200 with a reason, and a cluster of `no_match` reasons is
+  a list of docs to write. A confident wrong answer is the failure that costs trust.
+
 ## What I'd do in production
 - Use a semantic embedding model: the hash embedder is lexical, so "how long does a rollback take" misses a chunk that says "completes in about 90 seconds"
 - Persist vectors (sqlite-vec or pgvector) and switch to an ANN index (HNSW) once the corpus outgrows a linear scan; keep the content-hash cache so only changed chunks are re-embedded
@@ -90,7 +179,8 @@ Requires Node 20+. No install step (no dependencies).
 - Load docs from the source of truth (git repo or CMS webhook) rather than a local folder
 - Count real tokens with the embedding model's tokenizer instead of the chars/4 estimate, and add a small overlap between split parts of one section
 - Merge tiny adjacent sections under the same parent so a two-line section is not a weak retrieval unit on its own
-- Check that each cited sentence is actually supported by its source (an NLI or overlap check), not just that the citation number is valid
+- Check that each cited sentence is actually supported by its source and answers the question (an NLI check or a judge model), not just that the citation number is valid; this is what the two remaining false answers need
+- Calibrate `RAG_MIN_SCORE` per embedding model from a sweep over real answerable and unanswerable traffic, and alert when the false-answer count rises
 - Stream the generated answer and add rate limiting, auth and request ids to the endpoint
 - Grow the eval set from real traffic (sampled questions plus a reviewer's expected chunk), add unanswerable questions to measure false answers, and track metrics per release
 - Log refusals by reason: a cluster of `no_match` questions is a list of docs that need writing
@@ -111,6 +201,10 @@ Requires Node 20+. No install step (no dependencies).
 - Hit rate@k says whether the answer was reachable at all; MRR says how high it ranked, which matters once the prompt only fits the top few chunks
 - Expected answers are chunk ids plus required facts rather than exact text, so the eval works for both the extractive and an LLM generator
 - The eval runs the same `ask()` as production, so it measures the real pipeline including the min-score cutoff and citation checks
+- Chunk size is a ceiling, not a target: heading-aware chunking means the ceiling only matters for long sections, and too small a ceiling separates a fact from its subject
+- Top-k trades recall for distractors and tokens; past the point where recall flattens, more chunks only add noise
+- The min score is tuned on a curve of answered vs false answers, not picked by feel, and it has to be re-tuned when the embedder changes
+- Guardrails are layered (cutoff, grounded prompt, citation check) because each misses something: a near-topic question passes all three, which is why the unanswerable set exists
 - The extractive generator is a useful baseline: it cannot hallucinate, so any wrong answer it gives is a retrieval problem, which isolates retrieval quality before adding an LLM
 
 ## Daily plan
@@ -119,5 +213,5 @@ Requires Node 20+. No install step (no dependencies).
 - [x] Wed: Embeddings + in-memory cosine search (or sqlite-vec)
 - [x] Thu: Answer endpoint that cites chunk sources, refuses if no match
 - [x] Fri: Eval set of 10 Q&A pairs, report hit rate
-- [ ] Sat: README on chunk size, top-k and hallucination guardrails
+- [x] Sat: README on chunk size, top-k and hallucination guardrails
 - [ ] Sun: weekly review in DEVLOG.md

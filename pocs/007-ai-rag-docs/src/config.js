@@ -42,6 +42,7 @@ function loadConfig(env = process.env) {
     genApiKey: env.RAG_GEN_API_KEY || '',
     port: positiveInt(env.RAG_PORT, 3007, 'RAG_PORT'),
     evalFile: path.resolve(ROOT, env.RAG_EVAL_FILE || 'eval/qa.json'),
+    unanswerableFile: path.resolve(ROOT, env.RAG_UNANSWERABLE_FILE || 'eval/unanswerable.json'),
     evalMinHitRate: scoreInRange(env.RAG_EVAL_MIN_HIT_RATE, 0, 'RAG_EVAL_MIN_HIT_RATE'),
   });
 }

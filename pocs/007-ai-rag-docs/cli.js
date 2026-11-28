@@ -8,7 +8,7 @@ const { createEmbedder } = require('./src/embeddings');
 const { buildIndex, search: searchIndex } = require('./src/vectorStore');
 const { createEngine } = require('./src/engine');
 const { createServer } = require('./src/server');
-const { loadEvalSet, runEval, formatReport } = require('./src/evaluate');
+const { loadEvalSet, runEval, formatReport, loadUnanswerable, runSweep, formatSweep } = require('./src/evaluate');
 
 async function list() {
   const config = loadConfig();
@@ -73,6 +73,41 @@ async function evaluate(flags) {
   }
 }
 
+/** Parses `--chars 200,1200 --k 1,5 --min 0,0.1` into sweep grid values. */
+function parseGrid(flags, config) {
+  const grid = { chunkMaxChars: [200, 400, 1200], topK: [1, 3, 5], minScore: [0, 0.1, 0.2] };
+  const keys = { '--chars': 'chunkMaxChars', '--k': 'topK', '--min': 'minScore' };
+  const parts = flags ? flags.split(/\s+/) : [];
+  for (let i = 0; i < parts.length; i += 2) {
+    const key = keys[parts[i]];
+    const values = (parts[i + 1] || '').split(',').filter(Boolean).map(Number);
+    if (!key || !values.length || values.some((v) => !Number.isFinite(v))) {
+      throw new Error('Usage: rag-docs sweep [--chars 200,400,1200] [--k 1,3,5] [--min 0,0.1,0.2]');
+    }
+    grid[key] = values;
+  }
+  // Reuse config validation so a sweep cannot run a setting the server would reject.
+  for (const c of grid.chunkMaxChars) loadConfig({ RAG_CHUNK_MAX_CHARS: String(c) });
+  for (const k of grid.topK) loadConfig({ RAG_TOP_K: String(k) });
+  for (const m of grid.minScore) loadConfig({ RAG_MIN_SCORE: String(m) });
+  return grid;
+}
+
+async function sweep(flags) {
+  const config = loadConfig();
+  const grid = parseGrid(flags, config);
+  const cases = await loadEvalSet(config.evalFile);
+  const unanswerable = await loadUnanswerable(config.unanswerableFile);
+  const rows = await runSweep({
+    cases,
+    unanswerable,
+    grid,
+    makeAsk: async (s) => (await createEngine({ ...config, ...s })).ask,
+  });
+  console.log(formatSweep(rows, { unanswerable: unanswerable.length }));
+  console.log(`\n${cases.length} answerable + ${unanswerable.length} unanswerable question(s), ${config.embedProvider} embedder, ${config.genProvider} generator`);
+}
+
 async function serve() {
   const config = loadConfig();
   const { ask: answer, info } = await createEngine(config);
@@ -86,10 +121,10 @@ async function serve() {
   process.on('SIGTERM', stop);
 }
 
-const commands = { list, chunks, search, ask, eval: evaluate, serve };
+const commands = { list, chunks, search, ask, eval: evaluate, sweep, serve };
 const [cmd, ...rest] = process.argv.slice(2);
 if (!commands[cmd]) {
-  console.log('Usage: rag-docs <list|chunks|search "<question>"|ask "<question>"|eval [--json]|serve>');
+  console.log('Usage: rag-docs <list|chunks|search "<question>"|ask "<question>"|eval [--json]|sweep [--chars a,b] [--k a,b] [--min a,b]|serve>');
   process.exit(cmd ? 1 : 0);
 }
 commands[cmd](rest.join(' ').trim()).catch((err) => {
