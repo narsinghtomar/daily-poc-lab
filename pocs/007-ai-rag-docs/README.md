@@ -1,6 +1,6 @@
 # 007 · RAG over markdown docs with citations
 
-**Stack:** AI / LLM · **Week:** 5 · **Status:** in progress
+**Stack:** AI / LLM · **Week:** 5 · **Status:** done
 
 ## Problem
 Teams keep answers in markdown (handbooks, runbooks, ADRs) but search returns whole pages and chatbots
@@ -214,4 +214,4 @@ The min score is a precision/recall trade-off, and the sweep shows it directly:
 - [x] Thu: Answer endpoint that cites chunk sources, refuses if no match
 - [x] Fri: Eval set of 10 Q&A pairs, report hit rate
 - [x] Sat: README on chunk size, top-k and hallucination guardrails
-- [ ] Sun: weekly review in DEVLOG.md
+- [x] Sun: weekly review in DEVLOG.md
