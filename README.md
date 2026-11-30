@@ -15,8 +15,8 @@ Each POC answers one engineering question, is time-boxed to a week, and ships in
 | 004 | [Listings page with App Router, ISR and Server Actions](pocs/004-nextjs-listings-isr) | React / Next.js | Done |
 | 005 | [Idempotency keys + transactional outbox for payments-style APIs](pocs/005-node-idempotency-outbox) | Node.js | Done |
 | 006 | [Infinite feed with FlashList, pagination and optimistic likes](pocs/006-rn-infinite-feed) | React Native | Done |
-| 007 | [RAG over markdown docs with citations](pocs/007-ai-rag-docs) | AI / LLM | In progress |
-| 008 | BLoC auth flow with token refresh interceptor (Dio) | Flutter | Planned (week 6) |
+| 007 | [RAG over markdown docs with citations](pocs/007-ai-rag-docs) | AI / LLM | Done |
+| 008 | [BLoC auth flow with token refresh interceptor (Dio)](pocs/008-flutter-bloc-auth) | Flutter | In progress |
 | 009 | Background jobs with BullMQ: retries, DLQ, rate limit | Node.js | Planned (week 7) |
 | 010 | 100k-row table: virtualization + Web Worker CSV parsing | React / Next.js | Planned (week 8) |
 | 011 | Offline mutation queue with NetInfo + MMKV | React Native | Planned (week 9) |
