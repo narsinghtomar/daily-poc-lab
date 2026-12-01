@@ -24,13 +24,14 @@ void main() {
     expect(dio.interceptors, contains(marker));
   });
 
-  testWidgets('app boots with injected dependencies', (tester) async {
+  testWidgets('app boots signed out and shows the login screen', (tester) async {
     await tester.pumpWidget(
       BlocAuthApp(
         dio: buildHttpClient(const AppConfig(apiBaseUrl: 'https://api.example.test')),
         tokenStorage: InMemoryTokenStorage(),
       ),
     );
-    expect(find.text('Auth flow coming next'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in'), findsWidgets);
   });
 }
