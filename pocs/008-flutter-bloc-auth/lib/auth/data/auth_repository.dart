@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import 'auth_interceptor.dart';
 import 'auth_tokens.dart';
 import 'token_storage.dart';
 
@@ -35,6 +36,8 @@ class AuthRepository {
       final response = await _dio.post<Map<String, dynamic>>(
         '/auth/login',
         data: {'email': email, 'password': password},
+        // A 401 here means wrong credentials, not an expired session.
+        options: Options(extra: {AuthInterceptor.skipAuthKey: true}),
       );
       final body = response.data;
       if (body == null) throw const AuthException(AuthFailure.server);
@@ -48,8 +51,8 @@ class AuthRepository {
     }
   }
 
-  /// Signs out locally. Server-side revocation is best effort and comes
-  /// with the refresh interceptor; local state must always be cleared.
+  /// Signs out locally. Local state must always be cleared, even when the
+  /// server cannot be reached.
   Future<void> logout() => _storage.clear();
 
   static AuthFailure _mapDioError(DioException e) {
