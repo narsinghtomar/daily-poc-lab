@@ -4,8 +4,9 @@ import 'auth_interceptor.dart';
 import 'auth_tokens.dart';
 import 'token_storage.dart';
 
-/// Why a login attempt failed, mapped to something safe to show a user.
-enum AuthFailure { invalidCredentials, network, server }
+/// Why the user is signed out, mapped to something safe to show them.
+/// [sessionExpired] comes from a rejected refresh, the rest from login.
+enum AuthFailure { invalidCredentials, network, server, sessionExpired }
 
 class AuthException implements Exception {
   const AuthException(this.failure);

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -11,17 +13,22 @@ part 'auth_state.dart';
 ///
 /// Unknown -> (Authenticated | Unauthenticated) on start;
 /// Unauthenticated -> InProgress -> (Authenticated | Unauthenticated(failure)) on login;
-/// any -> Unauthenticated on logout.
+/// any -> Unauthenticated on logout;
+/// Authenticated -> Unauthenticated(sessionExpired) when the refresh token
+/// is rejected ([sessionExpired] emits).
 class AuthBloc extends Bloc<AuthEvent, AuthState> {
-  AuthBloc({required AuthRepository repository})
+  AuthBloc({required AuthRepository repository, Stream<void>? sessionExpired})
       : _repository = repository,
         super(const AuthUnknown()) {
     on<AuthStarted>(_onStarted);
     on<AuthLoginRequested>(_onLoginRequested);
     on<AuthLogoutRequested>(_onLogoutRequested);
+    on<AuthSessionExpired>(_onSessionExpired);
+    _expirySub = sessionExpired?.listen((_) => add(const AuthSessionExpired()));
   }
 
   final AuthRepository _repository;
+  StreamSubscription<void>? _expirySub;
 
   Future<void> _onStarted(AuthStarted event, Emitter<AuthState> emit) async {
     try {
@@ -53,5 +60,23 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     } finally {
       emit(const AuthUnauthenticated());
     }
+  }
+
+  Future<void> _onSessionExpired(AuthSessionExpired event, Emitter<AuthState> emit) async {
+    // Several queued requests can report the same expiry, and a late one can
+    // arrive after a manual logout or a new login is underway. Only an active
+    // session is ended.
+    if (state is! AuthAuthenticated) return;
+    try {
+      await _repository.logout();
+    } finally {
+      emit(const AuthUnauthenticated(failure: AuthFailure.sessionExpired));
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    await _expirySub?.cancel();
+    return super.close();
   }
 }

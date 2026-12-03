@@ -107,4 +107,66 @@ void main() {
     expect(event.toString(), isNot(contains('hunter2')));
     expect(event.props, isNot(contains('hunter2')));
   });
+
+  group('session expiry', () {
+    test('ends an active session with sessionExpired', () async {
+      final expiry = StreamController<void>.broadcast();
+      final repo = StubAuthRepository(stored: tokens);
+      final bloc = AuthBloc(repository: repo, sessionExpired: expiry.stream)
+        ..add(const AuthStarted());
+      await expectLater(bloc.stream, emits(AuthAuthenticated(tokens)));
+
+      expiry.add(null);
+      await expectLater(
+        bloc.stream,
+        emits(const AuthUnauthenticated(failure: AuthFailure.sessionExpired)),
+      );
+      expect(repo.loggedOut, isTrue);
+      await bloc.close();
+      await expiry.close();
+    });
+
+    test('repeated expiry signals emit once', () async {
+      final expiry = StreamController<void>.broadcast();
+      final bloc = AuthBloc(repository: StubAuthRepository(stored: tokens), sessionExpired: expiry.stream)
+        ..add(const AuthStarted());
+      await expectLater(bloc.stream, emits(AuthAuthenticated(tokens)));
+
+      final states = <AuthState>[];
+      final sub = bloc.stream.listen(states.add);
+      expiry
+        ..add(null)
+        ..add(null)
+        ..add(null);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(states, [const AuthUnauthenticated(failure: AuthFailure.sessionExpired)]);
+      await sub.cancel();
+      await bloc.close();
+      await expiry.close();
+    });
+
+    test('is ignored when nobody is signed in', () async {
+      final expiry = StreamController<void>.broadcast();
+      final repo = StubAuthRepository();
+      final bloc = AuthBloc(repository: repo, sessionExpired: expiry.stream)
+        ..add(const AuthStarted());
+      await expectLater(bloc.stream, emits(const AuthUnauthenticated()));
+
+      expiry.add(null);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(bloc.state, const AuthUnauthenticated());
+      expect(repo.loggedOut, isFalse);
+      await bloc.close();
+      await expiry.close();
+    });
+
+    test('close stops listening to the expiry stream', () async {
+      final expiry = StreamController<void>.broadcast();
+      final bloc = AuthBloc(repository: StubAuthRepository(), sessionExpired: expiry.stream);
+      expect(expiry.hasListener, isTrue);
+      await bloc.close();
+      expect(expiry.hasListener, isFalse);
+      await expiry.close();
+    });
+  });
 }

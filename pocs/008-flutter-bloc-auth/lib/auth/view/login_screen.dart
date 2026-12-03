@@ -107,4 +107,5 @@ String failureMessage(AuthFailure failure) => switch (failure) {
       AuthFailure.invalidCredentials => 'Email or password is incorrect.',
       AuthFailure.network => "Can't reach the server. Check your connection.",
       AuthFailure.server => 'Something went wrong. Please try again.',
+      AuthFailure.sessionExpired => 'Your session expired. Please sign in again.',
     };

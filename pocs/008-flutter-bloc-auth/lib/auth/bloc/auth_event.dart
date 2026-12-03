@@ -30,3 +30,8 @@ final class AuthLoginRequested extends AuthEvent {
 final class AuthLogoutRequested extends AuthEvent {
   const AuthLogoutRequested();
 }
+
+/// The refresh token was rejected; the session is over.
+final class AuthSessionExpired extends AuthEvent {
+  const AuthSessionExpired();
+}

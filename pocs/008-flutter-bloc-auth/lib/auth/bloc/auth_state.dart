@@ -15,7 +15,7 @@ final class AuthUnknown extends AuthState {
 final class AuthUnauthenticated extends AuthState {
   const AuthUnauthenticated({this.failure});
 
-  /// Set when the user just tried and failed to log in.
+  /// Why the user is signed out: a failed login or an expired session.
   final AuthFailure? failure;
 
   @override
