@@ -3,32 +3,11 @@ import 'dart:async';
 import 'package:bloc_auth/auth/bloc/auth_bloc.dart';
 import 'package:bloc_auth/auth/data/auth_repository.dart';
 import 'package:bloc_auth/auth/data/auth_tokens.dart';
-import 'package:bloc_auth/auth/data/token_storage.dart';
-import 'package:dio/dio.dart';
+import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
 
-/// Repository stub: no HTTP, results controlled per test.
-class StubAuthRepository extends AuthRepository {
-  StubAuthRepository({this.stored, this.onLogin})
-      : super(dio: Dio(), storage: InMemoryTokenStorage());
-
-  AuthTokens? stored;
-  Future<AuthTokens> Function()? onLogin;
-  int loginCalls = 0;
-  bool loggedOut = false;
-
-  @override
-  Future<AuthTokens?> restoreSession() async => stored;
-
-  @override
-  Future<AuthTokens> login({required String email, required String password}) {
-    loginCalls++;
-    return onLogin!();
-  }
-
-  @override
-  Future<void> logout() async => loggedOut = true;
-}
+class MockAuthRepository extends Mock implements AuthRepository {}
 
 void main() {
   final tokens = AuthTokens(
@@ -37,69 +16,20 @@ void main() {
     expiresAt: DateTime.utc(2030),
   );
 
+  late MockAuthRepository repo;
+
+  void stubLogin(Future<AuthTokens> Function() answer) {
+    when(() => repo.login(email: any(named: 'email'), password: any(named: 'password')))
+        .thenAnswer((_) => answer());
+  }
+
+  setUp(() {
+    repo = MockAuthRepository();
+    when(() => repo.logout()).thenAnswer((_) async {});
+  });
+
   test('starts unknown', () {
-    expect(AuthBloc(repository: StubAuthRepository()).state, const AuthUnknown());
-  });
-
-  test('AuthStarted restores a stored session', () async {
-    final bloc = AuthBloc(repository: StubAuthRepository(stored: tokens))..add(const AuthStarted());
-    await expectLater(bloc.stream, emits(AuthAuthenticated(tokens)));
-    await bloc.close();
-  });
-
-  test('AuthStarted without a session is unauthenticated', () async {
-    final bloc = AuthBloc(repository: StubAuthRepository())..add(const AuthStarted());
-    await expectLater(bloc.stream, emits(const AuthUnauthenticated()));
-    await bloc.close();
-  });
-
-  test('successful login: InProgress then Authenticated', () async {
-    final bloc = AuthBloc(repository: StubAuthRepository(onLogin: () async => tokens))
-      ..add(const AuthLoginRequested(email: ' a@b.co ', password: 'pw'));
-    await expectLater(
-      bloc.stream,
-      emitsInOrder([const AuthInProgress(), AuthAuthenticated(tokens)]),
-    );
-    await bloc.close();
-  });
-
-  test('failed login carries the failure reason', () async {
-    final bloc = AuthBloc(
-      repository: StubAuthRepository(
-        onLogin: () async => throw const AuthException(AuthFailure.invalidCredentials),
-      ),
-    )..add(const AuthLoginRequested(email: 'a@b.co', password: 'bad'));
-    await expectLater(
-      bloc.stream,
-      emitsInOrder([
-        const AuthInProgress(),
-        const AuthUnauthenticated(failure: AuthFailure.invalidCredentials),
-      ]),
-    );
-    await bloc.close();
-  });
-
-  test('a second login while one is in flight is ignored', () async {
-    final pending = Completer<AuthTokens>();
-    final repo = StubAuthRepository(onLogin: () => pending.future);
-    final bloc = AuthBloc(repository: repo)
-      ..add(const AuthLoginRequested(email: 'a@b.co', password: 'pw'))
-      ..add(const AuthLoginRequested(email: 'a@b.co', password: 'pw'));
-    await Future<void>.delayed(Duration.zero);
-    pending.complete(tokens);
-    await expectLater(bloc.stream, emits(AuthAuthenticated(tokens)));
-    expect(repo.loginCalls, 1);
-    await bloc.close();
-  });
-
-  test('logout clears the session', () async {
-    final repo = StubAuthRepository(stored: tokens);
-    final bloc = AuthBloc(repository: repo)..add(const AuthStarted());
-    await expectLater(bloc.stream, emits(AuthAuthenticated(tokens)));
-    bloc.add(const AuthLogoutRequested());
-    await expectLater(bloc.stream, emits(const AuthUnauthenticated()));
-    expect(repo.loggedOut, isTrue);
-    await bloc.close();
+    expect(AuthBloc(repository: repo).state, const AuthUnknown());
   });
 
   test('login event never exposes the password', () {
@@ -108,65 +38,175 @@ void main() {
     expect(event.props, isNot(contains('hunter2')));
   });
 
-  group('session expiry', () {
-    test('ends an active session with sessionExpired', () async {
-      final expiry = StreamController<void>.broadcast();
-      final repo = StubAuthRepository(stored: tokens);
-      final bloc = AuthBloc(repository: repo, sessionExpired: expiry.stream)
-        ..add(const AuthStarted());
-      await expectLater(bloc.stream, emits(AuthAuthenticated(tokens)));
+  group('AuthStarted', () {
+    blocTest<AuthBloc, AuthState>(
+      'restores a stored session',
+      setUp: () => when(() => repo.restoreSession()).thenAnswer((_) async => tokens),
+      build: () => AuthBloc(repository: repo),
+      act: (bloc) => bloc.add(const AuthStarted()),
+      expect: () => [AuthAuthenticated(tokens)],
+    );
 
-      expiry.add(null);
-      await expectLater(
-        bloc.stream,
-        emits(const AuthUnauthenticated(failure: AuthFailure.sessionExpired)),
+    blocTest<AuthBloc, AuthState>(
+      'without a stored session is unauthenticated',
+      setUp: () => when(() => repo.restoreSession()).thenAnswer((_) async => null),
+      build: () => AuthBloc(repository: repo),
+      act: (bloc) => bloc.add(const AuthStarted()),
+      expect: () => [const AuthUnauthenticated()],
+    );
+
+    blocTest<AuthBloc, AuthState>(
+      'treats unreadable storage as signed out',
+      setUp: () => when(() => repo.restoreSession()).thenAnswer((_) async => throw Exception('keychain locked')),
+      build: () => AuthBloc(repository: repo),
+      act: (bloc) => bloc.add(const AuthStarted()),
+      expect: () => [const AuthUnauthenticated()],
+    );
+  });
+
+  group('AuthLoginRequested', () {
+    blocTest<AuthBloc, AuthState>(
+      'emits InProgress then Authenticated and trims the email',
+      setUp: () => stubLogin(() async => tokens),
+      build: () => AuthBloc(repository: repo),
+      act: (bloc) => bloc.add(const AuthLoginRequested(email: ' a@b.co ', password: 'pw')),
+      expect: () => [const AuthInProgress(), AuthAuthenticated(tokens)],
+      verify: (_) => verify(() => repo.login(email: 'a@b.co', password: 'pw')).called(1),
+    );
+
+    for (final failure in [AuthFailure.invalidCredentials, AuthFailure.network, AuthFailure.server]) {
+      blocTest<AuthBloc, AuthState>(
+        'maps AuthException($failure) to Unauthenticated with that failure',
+        setUp: () => stubLogin(() async => throw AuthException(failure)),
+        build: () => AuthBloc(repository: repo),
+        act: (bloc) => bloc.add(const AuthLoginRequested(email: 'a@b.co', password: 'pw')),
+        expect: () => [const AuthInProgress(), AuthUnauthenticated(failure: failure)],
       );
-      expect(repo.loggedOut, isTrue);
-      await bloc.close();
-      await expiry.close();
-    });
+    }
 
-    test('repeated expiry signals emit once', () async {
-      final expiry = StreamController<void>.broadcast();
-      final bloc = AuthBloc(repository: StubAuthRepository(stored: tokens), sessionExpired: expiry.stream)
-        ..add(const AuthStarted());
-      await expectLater(bloc.stream, emits(AuthAuthenticated(tokens)));
+    blocTest<AuthBloc, AuthState>(
+      'maps an unexpected error to a server failure',
+      setUp: () => stubLogin(() async => throw StateError('boom')),
+      build: () => AuthBloc(repository: repo),
+      act: (bloc) => bloc.add(const AuthLoginRequested(email: 'a@b.co', password: 'pw')),
+      expect: () => [const AuthInProgress(), const AuthUnauthenticated(failure: AuthFailure.server)],
+    );
 
-      final states = <AuthState>[];
-      final sub = bloc.stream.listen(states.add);
-      expiry
+    late Completer<AuthTokens> pending;
+    blocTest<AuthBloc, AuthState>(
+      'ignores a second login while one is in flight',
+      setUp: () {
+        pending = Completer<AuthTokens>();
+        stubLogin(() => pending.future);
+      },
+      build: () => AuthBloc(repository: repo),
+      act: (bloc) async {
+        bloc
+          ..add(const AuthLoginRequested(email: 'a@b.co', password: 'pw'))
+          ..add(const AuthLoginRequested(email: 'a@b.co', password: 'pw'));
+        await Future<void>.delayed(Duration.zero);
+        pending.complete(tokens);
+      },
+      expect: () => [const AuthInProgress(), AuthAuthenticated(tokens)],
+      verify: (_) => verify(() => repo.login(email: 'a@b.co', password: 'pw')).called(1),
+    );
+
+    blocTest<AuthBloc, AuthState>(
+      'is ignored when already signed in',
+      build: () => AuthBloc(repository: repo),
+      seed: () => AuthAuthenticated(tokens),
+      act: (bloc) => bloc.add(const AuthLoginRequested(email: 'a@b.co', password: 'pw')),
+      expect: () => <AuthState>[],
+      verify: (_) => verifyNever(
+        () => repo.login(email: any(named: 'email'), password: any(named: 'password')),
+      ),
+    );
+  });
+
+  group('AuthLogoutRequested', () {
+    blocTest<AuthBloc, AuthState>(
+      'clears the session and signs out',
+      build: () => AuthBloc(repository: repo),
+      seed: () => AuthAuthenticated(tokens),
+      act: (bloc) => bloc.add(const AuthLogoutRequested()),
+      expect: () => [const AuthUnauthenticated()],
+      verify: (_) => verify(() => repo.logout()).called(1),
+    );
+
+    blocTest<AuthBloc, AuthState>(
+      'still signs out when clearing storage fails',
+      setUp: () => when(() => repo.logout()).thenAnswer((_) async => throw Exception('keychain locked')),
+      build: () => AuthBloc(repository: repo),
+      seed: () => AuthAuthenticated(tokens),
+      act: (bloc) => bloc.add(const AuthLogoutRequested()),
+      expect: () => [const AuthUnauthenticated()],
+      errors: () => [isA<Exception>()],
+    );
+  });
+
+  group('session expiry', () {
+    late StreamController<void> expiry;
+
+    setUp(() => expiry = StreamController<void>.broadcast());
+    tearDown(() => expiry.close());
+
+    blocTest<AuthBloc, AuthState>(
+      'ends an active session with sessionExpired',
+      build: () => AuthBloc(repository: repo, sessionExpired: expiry.stream),
+      seed: () => AuthAuthenticated(tokens),
+      act: (_) => expiry.add(null),
+      wait: const Duration(milliseconds: 10),
+      expect: () => [const AuthUnauthenticated(failure: AuthFailure.sessionExpired)],
+      verify: (_) => verify(() => repo.logout()).called(1),
+    );
+
+    blocTest<AuthBloc, AuthState>(
+      'repeated signals from queued requests emit once',
+      build: () => AuthBloc(repository: repo, sessionExpired: expiry.stream),
+      seed: () => AuthAuthenticated(tokens),
+      act: (_) => expiry
         ..add(null)
         ..add(null)
-        ..add(null);
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      expect(states, [const AuthUnauthenticated(failure: AuthFailure.sessionExpired)]);
-      await sub.cancel();
-      await bloc.close();
-      await expiry.close();
-    });
+        ..add(null),
+      wait: const Duration(milliseconds: 10),
+      expect: () => [const AuthUnauthenticated(failure: AuthFailure.sessionExpired)],
+    );
 
-    test('is ignored when nobody is signed in', () async {
-      final expiry = StreamController<void>.broadcast();
-      final repo = StubAuthRepository();
-      final bloc = AuthBloc(repository: repo, sessionExpired: expiry.stream)
-        ..add(const AuthStarted());
-      await expectLater(bloc.stream, emits(const AuthUnauthenticated()));
+    blocTest<AuthBloc, AuthState>(
+      'is ignored when nobody is signed in',
+      build: () => AuthBloc(repository: repo, sessionExpired: expiry.stream),
+      seed: () => const AuthUnauthenticated(),
+      act: (_) => expiry.add(null),
+      wait: const Duration(milliseconds: 10),
+      expect: () => <AuthState>[],
+      verify: (_) => verifyNever(() => repo.logout()),
+    );
 
-      expiry.add(null);
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      expect(bloc.state, const AuthUnauthenticated());
-      expect(repo.loggedOut, isFalse);
-      await bloc.close();
-      await expiry.close();
-    });
+    late Completer<AuthTokens> pending;
+    blocTest<AuthBloc, AuthState>(
+      'a late signal during a new login does not interrupt it',
+      setUp: () {
+        pending = Completer<AuthTokens>();
+        stubLogin(() => pending.future);
+      },
+      build: () => AuthBloc(repository: repo, sessionExpired: expiry.stream),
+      seed: () => const AuthUnauthenticated(failure: AuthFailure.sessionExpired),
+      act: (bloc) async {
+        bloc.add(const AuthLoginRequested(email: 'a@b.co', password: 'pw'));
+        await Future<void>.delayed(Duration.zero);
+        expiry.add(null); // arrives while the login is still in flight
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        pending.complete(tokens);
+      },
+      expect: () => [const AuthInProgress(), AuthAuthenticated(tokens)],
+      verify: (_) => verifyNever(() => repo.logout()),
+    );
 
     test('close stops listening to the expiry stream', () async {
-      final expiry = StreamController<void>.broadcast();
-      final bloc = AuthBloc(repository: StubAuthRepository(), sessionExpired: expiry.stream);
+      final bloc = AuthBloc(repository: repo, sessionExpired: expiry.stream);
       expect(expiry.hasListener, isTrue);
       await bloc.close();
       expect(expiry.hasListener, isFalse);
-      await expiry.close();
     });
   });
 }

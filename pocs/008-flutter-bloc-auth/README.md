@@ -17,7 +17,9 @@ Access tokens expire mid-session. When several requests fail with 401 at once, a
 - Route guard: every named route goes through `resolveRoute(route, authState)` in `onGenerateRoute`. Signed-out users asking for a protected route (or a deep link) get login, signed-in users asking for login get home, and everything shows the splash until the session is restored. A `BlocListener` resets the whole navigation stack on sign-in, sign-out and session expiry, so back can never return to a protected screen
 - Auto logout: the interceptor calls `SessionExpiryNotifier.notify` when the refresh token is rejected; `AuthBloc` listens, clears storage and emits `AuthUnauthenticated(failure: sessionExpired)`, and the login screen says "Your session expired". Repeated or late expiry signals are ignored unless a session is active; a network failure during refresh keeps the user signed in
 - Dependencies are injected via `MultiRepositoryProvider` so BLoCs and screens never build their own clients
-- Tests: token parsing and expiry, secure storage round-trip and corrupt-entry handling (mocked platform storage), Dio defaults, repository error mapping against a fake Dio adapter, AuthBloc transitions, login screen widget flow (validation, wrong password, login then logout), interceptor behaviour (one refresh for three concurrent 401s, waiting requests, rejected refresh, no replay loop, offline refresh, proactive refresh, stale 401), route guard rules, AuthBloc session expiry (once, ignored when signed out, unsubscribes on close) and the end-to-end flow from a rejected refresh to the login screen
+- Tests: token parsing and expiry, secure storage round-trip and corrupt-entry handling (mocked platform storage), Dio defaults, repository error mapping against a fake Dio adapter, login screen widget flow (validation, wrong password, login then logout), route guard rules and the end-to-end flow from a rejected refresh to the login screen
+- `AuthBloc` tests use `bloc_test` (`blocTest` with `seed`, `act`, `expect`, `errors`, `verify`) and a `mocktail` repository mock: session restore (including unreadable storage), login success with email trimming, each failure type, unexpected errors, double taps, login while already signed in, logout (also when clearing storage throws), and session expiry (once for repeated signals, ignored when signed out, a late signal can't interrupt a new login, unsubscribes on close)
+- Interceptor tests run at two levels. A fake Dio adapter covers precise timing cases (waiting requests, stale 401). A mock auth server (`test/support/mock_auth_server.dart`, a real `HttpServer` on a random loopback port) rotates refresh tokens and rejects a reused one, so a double refresh would show up as a logout. Against it: five concurrent 401s give exactly one refresh and one replay each, a revoked session expires once for every caller, a 503 or unreachable refresh endpoint keeps the session and a later call recovers, a locally expired token is refreshed before sending, and a replay that still gets 401 fails instead of looping
 
 ## Run
 ```bash
@@ -48,6 +50,7 @@ flutter run --dart-define=API_BASE_URL=http://localhost:8080
 - Single-flight refresh: why sharing one `Future` beats a mutex or `QueuedInterceptor` (only refresh is serialized, normal traffic stays parallel), and why refresh uses its own `Dio`
 - Comparing the token a request sent with the stored one tells a late 401 from a real expiry, so rotating refresh tokens aren't burned twice
 - Why the guard is a pure function of (route, state): the rules are unit-tested without widgets and the same function serves both `onGenerateRoute` and the listener
+- Why the interceptor is also tested against a real local server: fake adapters only check the paths you thought of, while sockets, JSON encoding and a server that rotates refresh tokens catch double refreshes and header leaks
 - Why expiry flows through a stream instead of the interceptor holding the BLoC: the data layer stays free of UI state and the dependency points one way
 
 ## Daily plan
@@ -55,6 +58,6 @@ flutter run --dart-define=API_BASE_URL=http://localhost:8080
 - [x] Tue: AuthBloc states/events + login screen
 - [x] Wed: Dio interceptor that refreshes token once and replays queued requests
 - [x] Thu: Route guard + auto logout on refresh failure
-- [ ] Fri: Bloc_test for AuthBloc + interceptor unit test with mock server
+- [x] Fri: Bloc_test for AuthBloc + interceptor unit test with mock server
 - [ ] Sat: README with state diagram and race-condition notes
 - [ ] Sun: weekly review in DEVLOG.md
