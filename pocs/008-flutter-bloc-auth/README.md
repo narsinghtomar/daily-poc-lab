@@ -1,6 +1,6 @@
 # 008 · BLoC auth flow with token refresh interceptor (Dio)
 
-**Stack:** Flutter · **Week:** 6 · **Status:** in progress
+**Stack:** Flutter · **Week:** 6 · **Status:** done
 
 ## Problem
 Access tokens expire mid-session. When several requests fail with 401 at once, a naive client fires several refresh calls, races itself and logs the user out. This POC builds a BLoC auth flow with a Dio interceptor that refreshes once, replays queued requests and logs out cleanly when refresh fails.
@@ -151,4 +151,4 @@ flutter run --dart-define=API_BASE_URL=http://localhost:8080
 - [x] Thu: Route guard + auto logout on refresh failure
 - [x] Fri: Bloc_test for AuthBloc + interceptor unit test with mock server
 - [x] Sat: README with state diagram and race-condition notes
-- [ ] Sun: weekly review in DEVLOG.md
+- [x] Sun: weekly review in DEVLOG.md
