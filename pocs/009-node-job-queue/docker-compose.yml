@@ -1,0 +1,19 @@
+services:
+  redis:
+    image: redis:7.4-alpine
+    # AOF persistence so queued jobs survive a container restart.
+    # noeviction: BullMQ keeps job state in Redis keys; evicting them silently loses jobs.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+volumes:
+  redis-data:
