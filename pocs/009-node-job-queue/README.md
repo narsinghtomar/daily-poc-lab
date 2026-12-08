@@ -10,6 +10,10 @@ Slow or flaky work (sending email, calling third-party APIs) should not run insi
 - Config loaded from `REDIS_URL` / `QUEUE_PREFIX` with validation (`src/config.js`)
 - Separate connection profiles (`src/connection.js`): workers use `maxRetriesPerRequest: null` so blocking calls survive a Redis blip; producers fail fast so an API request never hangs on a dead Redis
 - Queue factory with a fixed set of queue names and default job options that trim completed jobs and keep failed ones for a week (`src/queues.js`)
+- Producer HTTP API on plain `node:http` (`src/api.js`): `POST /emails` validates and enqueues, returning `202` with a `Location`; `GET /emails/:id` reports state, attempts, result and failure reason; `400`/`413`/`415` for bad input and `503` when Redis is down
+- One shared job contract (`src/email.js`) checked by both the API and the worker: recipients normalised and de-duplicated, length limits, no line breaks in the subject (header injection), unknown fields dropped
+- `Idempotency-Key` header becomes the BullMQ job id, so a client retry returns the existing job instead of sending a second email
+- `send-email` worker (`src/worker.js`) with a pluggable transport (`src/transport.js` logs for now); malformed jobs throw `UnrecoverableError` so they are never retried, transport errors are rethrown for BullMQ to retry
 - Smoke script and an integration test that enqueue a job, process it with a worker and read the result through `QueueEvents`; the integration test skips when Redis is not running and uses a unique prefix per run
 
 ## Run
@@ -17,7 +21,13 @@ Slow or flaky work (sending email, calling third-party APIs) should not run insi
 yarn install
 yarn redis:up      # docker compose up -d --wait redis
 yarn smoke         # enqueue + process one job end to end
-yarn test          # unit tests; the Redis round trip runs when Redis is up
+yarn worker        # terminal 1: send-email worker (WORKER_CONCURRENCY, default 5)
+yarn api           # terminal 2: producer API on PORT (default 3009)
+curl -X POST localhost:3009/emails \
+  -H 'content-type: application/json' -H 'idempotency-key: welcome-user-42' \
+  -d '{"to":"user@example.com","subject":"Welcome","text":"Hi there"}'
+curl localhost:3009/emails/email-welcome-user-42
+yarn test          # unit + API tests; the Redis round trips run when Redis is up
 yarn redis:down
 ```
 Copy `.env.example` to `.env` (or export the variables) to point at another Redis.
@@ -25,15 +35,20 @@ Copy `.env.example` to `.env` (or export the variables) to point at another Redi
 ## What I'd do in production
 - Managed Redis (or a dedicated instance) with `noeviction`, persistence and memory alerts; never share it with a cache that evicts
 - TLS (`rediss://`) and an ACL user scoped to the queue prefix
+- Real transport (SMTP or provider SDK) that passes the job id as the provider's idempotency key, so a retry after a timeout cannot double-send
+- Auth and per-client quotas on the producer API; store large bodies/templates elsewhere and enqueue a reference, not the content
 
 ## Interview talking points
 - Why `maxRetriesPerRequest: null` on worker connections and a finite value on producers
 - Why `noeviction`: queue state lives in Redis keys, so eviction means lost jobs, not a cache miss
 - Why trim completed jobs but keep failed ones longer
+- Why the API returns `202 Accepted` plus a status URL instead of `200` after sending
+- How the idempotency key maps to a job id, and why that dedupes only while the job is still retained
+- Why validation runs in the worker too, and why a bad payload is unrecoverable while an SMTP error is retryable
 
 ## Daily plan
 - [x] Mon: Docker-compose redis + bullmq setup
-- [ ] Tue: Producer API + worker for 'send-email' job
+- [x] Tue: Producer API + worker for 'send-email' job
 - [ ] Wed: Exponential retries + dead-letter queue + failure reasons
 - [ ] Thu: Per-queue rate limit + graceful shutdown on SIGTERM
 - [ ] Fri: Integration test for retry then DLQ path
