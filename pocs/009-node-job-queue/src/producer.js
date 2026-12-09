@@ -1,6 +1,7 @@
 'use strict';
 
 const { parseEmailJob, isValidIdempotencyKey, ValidationError } = require('./email');
+const { parseFailedReason } = require('./failures');
 
 /**
  * Thin layer between callers (HTTP handler, other services) and the queue.
@@ -29,8 +30,10 @@ function createEmailProducer(queue) {
       id: job.id,
       state: await job.getState(),
       attempts: job.attemptsMade,
+      maxAttempts: job.opts?.attempts ?? 1,
       result: job.returnvalue ?? null,
-      failedReason: job.failedReason || null,
+      // Set on every failed attempt, so a job waiting to retry shows why.
+      failure: parseFailedReason(job.failedReason),
     };
   }
 

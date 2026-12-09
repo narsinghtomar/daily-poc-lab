@@ -10,3 +10,8 @@
 - Added the producer API (`POST /emails`, `GET /emails/:id`) on `node:http`, a shared send-email contract, idempotency keys mapped to job ids, and a worker with a pluggable log transport. 22 tests passing, including an API -> Redis -> worker round trip.
 - Learned: BullMQ custom job ids cannot contain `:` or be plain integers, so the key is validated and prefixed (`email-<key>`). Dedupe only holds while the job is retained, which ties idempotency to `removeOnComplete`.
 - 2026-12-08 (W7 Tue): Add send-email producer API and worker with idempotency keys
+
+## Wed
+- Added exponential retries with equal jitter (custom `backoffStrategy`, Retry-After aware), a failure taxonomy whose code prefixes `failedReason`, and a `send-email-dlq` dead-letter queue written by the worker on the final failure. 33 tests passing; checked by hand against Redis that 4 attempts back off ~0.1s, 0.2s, 0.4s and then land in the DLQ.
+- Learned: BullMQ passes the attempt number that just failed (1 on the first failure) to `backoffStrategy`, and during processing `attemptsMade` counts only earlier attempts, so the last attempt is `attemptsMade + 1 >= attempts`. Writing the DLQ record inside the processor (before BullMQ marks the job failed) survives a worker crash; the `failed` event would not. Jobs failed by the stall checker never reach the processor, so they still only show up in the failed set.
+- 2026-12-09 (W7 Wed): Add exponential retries, dead-letter queue and failure reasons to send-email jobs

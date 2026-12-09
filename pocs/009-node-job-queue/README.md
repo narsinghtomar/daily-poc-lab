@@ -14,6 +14,9 @@ Slow or flaky work (sending email, calling third-party APIs) should not run insi
 - One shared job contract (`src/email.js`) checked by both the API and the worker: recipients normalised and de-duplicated, length limits, no line breaks in the subject (header injection), unknown fields dropped
 - `Idempotency-Key` header becomes the BullMQ job id, so a client retry returns the existing job instead of sending a second email
 - `send-email` worker (`src/worker.js`) with a pluggable transport (`src/transport.js` logs for now); malformed jobs throw `UnrecoverableError` so they are never retried, transport errors are rethrown for BullMQ to retry
+- Retry policy (`src/retry.js`): 5 attempts with exponential backoff and equal jitter (delay drawn from [cap/2, cap], cap = 2s * 2^(n-1), max 5 min), registered as a custom BullMQ `backoffStrategy`; a provider `Retry-After` wins when longer
+- Failure reasons (`src/failures.js`): every failure is classified as `invalid_payload`, `rejected` (provider 5xx), `transient` (4xx or network) or `unexpected`; the code prefixes BullMQ's `failedReason` and `GET /emails/:id` returns it as `failure: { code, message }`. Non-retryable codes throw `UnrecoverableError`, so no attempts are wasted
+- Dead-letter queue (`src/dead-letter.js`, queue `send-email-dlq`): when a failure is final (non-retryable or last attempt) the worker copies the job, its payload, failure reason and attempt count to the DLQ before failing it. DLQ records are never trimmed, and the DLQ job id is derived from the source id so a crash-and-retry cannot write a duplicate
 - Smoke script and an integration test that enqueue a job, process it with a worker and read the result through `QueueEvents`; the integration test skips when Redis is not running and uses a unique prefix per run
 
 ## Run
@@ -35,7 +38,8 @@ Copy `.env.example` to `.env` (or export the variables) to point at another Redi
 ## What I'd do in production
 - Managed Redis (or a dedicated instance) with `noeviction`, persistence and memory alerts; never share it with a cache that evicts
 - TLS (`rediss://`) and an ACL user scoped to the queue prefix
-- Real transport (SMTP or provider SDK) that passes the job id as the provider's idempotency key, so a retry after a timeout cannot double-send
+- Alert on DLQ size and on the rate of `rejected` vs `transient` failures; add a replay command that re-enqueues dead letters after a fix
+- Real transport (SMTP or provider SDK) that throws `TransportError` with `permanent` set from the reply code and passes the job id as the provider's idempotency key, so a retry after a timeout cannot double-send
 - Auth and per-client quotas on the producer API; store large bodies/templates elsewhere and enqueue a reference, not the content
 
 ## Interview talking points
@@ -44,12 +48,14 @@ Copy `.env.example` to `.env` (or export the variables) to point at another Redi
 - Why trim completed jobs but keep failed ones longer
 - Why the API returns `202 Accepted` plus a status URL instead of `200` after sending
 - How the idempotency key maps to a job id, and why that dedupes only while the job is still retained
-- Why validation runs in the worker too, and why a bad payload is unrecoverable while an SMTP error is retryable
+- Why validation runs in the worker too, and why a bad payload is unrecoverable while an SMTP 4xx is retryable and a 5xx is not
+- Why jitter on exponential backoff, and why equal jitter instead of full jitter
+- Why BullMQ needs a hand-rolled DLQ, and why the job is dead-lettered inside the processor rather than from the `failed` event
 
 ## Daily plan
 - [x] Mon: Docker-compose redis + bullmq setup
 - [x] Tue: Producer API + worker for 'send-email' job
-- [ ] Wed: Exponential retries + dead-letter queue + failure reasons
+- [x] Wed: Exponential retries + dead-letter queue + failure reasons
 - [ ] Thu: Per-queue rate limit + graceful shutdown on SIGTERM
 - [ ] Fri: Integration test for retry then DLQ path
 - [ ] Sat: README with queue design and monitoring ideas
