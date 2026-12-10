@@ -38,11 +38,16 @@ function createEmailProcessor({ transport, deadLetterQueue, logger = console }) 
   };
 }
 
-function createEmailWorker({ connection, prefix, transport, deadLetterQueue, concurrency = 5, backoff, logger = console }) {
+/**
+ * `limiter` ({ max, duration }) is enforced per queue in Redis, shared by
+ * every worker on the queue; see src/rate-limit.js.
+ */
+function createEmailWorker({ connection, prefix, transport, deadLetterQueue, concurrency = 5, limiter, backoff, logger = console }) {
   const worker = new Worker(QUEUE_NAMES.email, createEmailProcessor({ transport, deadLetterQueue, logger }), {
     connection,
     prefix,
     concurrency,
+    ...(limiter && { limiter }),
     settings: { backoffStrategy: createBackoffStrategy(backoff) },
   });
   worker.on('failed', (job, err) => {
