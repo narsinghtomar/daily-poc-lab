@@ -20,3 +20,8 @@
 - Added a per-queue rate limit for `send-email` (10/s by default, env overridable, validated) passed as BullMQ's `limiter`, and graceful shutdown for the worker and API: ordered close steps, a timeout that exits 1, and a second signal that exits at once. 45 tests passing, including Redis tests showing two workers share one 2-per-400ms limit and that `worker.close()` lets the active job complete; SIGTERM checked by hand on both processes (exit 0).
 - Learned: BullMQ's limiter is global per queue, so `concurrency` and worker count do not raise throughput past it. An unref'd shutdown timer lets the event loop empty while a close step hangs, so the timeout must keep the process alive. Close order matters: the DLQ must stay open until the worker has drained, since a draining job can still be dead-lettered.
 - 2026-12-10 (W7 Thu): Add per-queue rate limit and graceful SIGTERM shutdown to the job queue
+
+## Fri
+- Added an integration test for the retry then DLQ path: API -> Redis -> worker with the real backoff strategy (40 ms base) -> `send-email-dlq`, with a transport that follows a per-attempt script. Covers exhausted retries (5 attempts, backoff floors, coded failure via the API, one DLQ record), recovery on attempt 3 (completed, empty DLQ) and a permanent 5xx (1 attempt, dead-lettered). 48 tests passing, stable across repeated runs.
+- Learned: `job.waitUntilFinished` only rejects on the final failure, not on each retried attempt, so it is the right wait for "landed in the DLQ". Asserting the jitter floor (cap/2) instead of exact delays keeps a timing test deterministic.
+- 2026-12-11 (W7 Fri): Add integration test for the retry then dead-letter path of send-email jobs

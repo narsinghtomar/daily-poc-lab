@@ -20,6 +20,7 @@ Slow or flaky work (sending email, calling third-party APIs) should not run insi
 - Per-queue rate limit (`src/rate-limit.js`): `send-email` defaults to 10 jobs per second, overridable with `EMAIL_RATE_MAX` / `EMAIL_RATE_DURATION_MS`. It is passed as BullMQ's `limiter`, which is enforced in Redis for the whole queue, so adding workers adds concurrency but never exceeds the provider's limit; an integration test runs two workers and checks the combined rate
 - Graceful shutdown (`src/shutdown.js`): on SIGTERM/SIGINT the worker stops fetching and waits for active jobs (`worker.close()`), then closes the DLQ and Redis; the API stops accepting connections, finishes in-flight requests, then closes the queue. A timeout (`SHUTDOWN_TIMEOUT_MS`, default 25s worker / 10s API) exits 1 so the process never outlives the orchestrator's grace period, and a second signal exits immediately. Jobs cut off by the timeout keep no lock and are picked up again by the stall checker
 - Smoke script and an integration test that enqueue a job, process it with a worker and read the result through `QueueEvents`; the integration test skips when Redis is not running and uses a unique prefix per run
+- Retry then DLQ integration test (`test/retry-dlq.integration.test.js`): drives `POST /emails` through the real worker, retry policy (40 ms base so it runs in about a second) and DLQ with a scripted transport. It checks that a job failing every time uses exactly 5 attempts, that each gap respects the equal-jitter floor, that `GET /emails/:id` reports `failed` with `failure.code = transient`, and that exactly one DLQ record holds the payload and reason; that a job recovering on attempt 3 completes with nothing dead-lettered; and that a provider 5xx makes one attempt and is dead-lettered at once
 
 ## Run
 ```bash
@@ -32,7 +33,7 @@ curl -X POST localhost:3009/emails \
   -H 'content-type: application/json' -H 'idempotency-key: welcome-user-42' \
   -d '{"to":"user@example.com","subject":"Welcome","text":"Hi there"}'
 curl localhost:3009/emails/email-welcome-user-42
-yarn test          # unit + API tests; the Redis round trips, rate limit and close tests run when Redis is up
+yarn test          # unit + API tests; the Redis round trips, retry -> DLQ, rate limit and close tests run when Redis is up
 # Ctrl+C (SIGINT) or kill -TERM <pid> drains the worker/API and exits 0
 yarn redis:down
 ```
@@ -58,12 +59,13 @@ Copy `.env.example` to `.env` (or export the variables) to point at another Redi
 - Why BullMQ needs a hand-rolled DLQ, and why the job is dead-lettered inside the processor rather than from the `failed` event
 - Why the rate limit lives on the queue (in Redis) and not in each worker process
 - What happens to an active job when the worker gets SIGTERM, and when it gets SIGKILL
+- How to test retries and backoff against real Redis without slow tests: inject the backoff base and a scripted transport, assert on floors rather than exact delays
 
 ## Daily plan
 - [x] Mon: Docker-compose redis + bullmq setup
 - [x] Tue: Producer API + worker for 'send-email' job
 - [x] Wed: Exponential retries + dead-letter queue + failure reasons
 - [x] Thu: Per-queue rate limit + graceful shutdown on SIGTERM
-- [ ] Fri: Integration test for retry then DLQ path
+- [x] Fri: Integration test for retry then DLQ path
 - [ ] Sat: README with queue design and monitoring ideas
 - [ ] Sun: weekly review in DEVLOG.md
