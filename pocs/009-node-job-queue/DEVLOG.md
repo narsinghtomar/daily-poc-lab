@@ -25,3 +25,8 @@
 - Added an integration test for the retry then DLQ path: API -> Redis -> worker with the real backoff strategy (40 ms base) -> `send-email-dlq`, with a transport that follows a per-attempt script. Covers exhausted retries (5 attempts, backoff floors, coded failure via the API, one DLQ record), recovery on attempt 3 (completed, empty DLQ) and a permanent 5xx (1 attempt, dead-lettered). 48 tests passing, stable across repeated runs.
 - Learned: `job.waitUntilFinished` only rejects on the final failure, not on each retried attempt, so it is the right wait for "landed in the DLQ". Asserting the jitter floor (cap/2) instead of exact delays keeps a timing test deterministic.
 - 2026-12-11 (W7 Fri): Add integration test for the retry then dead-letter path of send-email jobs
+
+## Sat
+- Wrote the queue design (flow, job lifecycle, at-least-once semantics, ownership, trade-offs) and a monitoring section with the signals to alert on into the README. Added `src/stats.js` and `yarn stats`: counts per state, backlog, oldest waiting job age and DLQ size against thresholds, exit 2 when unhealthy. 52 tests passing, including a Redis test for the snapshot.
+- Learned: queue length alone is a weak alert; the age of the oldest waiting job catches dead or too few workers even when the backlog is small. Reading only both ends of the wait list keeps the snapshot O(1) regardless of backlog size.
+- 2026-12-12 (W7 Sat): Add queue design, monitoring guide and queue health snapshot to the job queue README

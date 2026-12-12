@@ -7,6 +7,7 @@
     "redis:up": "docker compose up -d --wait redis",
     "redis:down": "docker compose down",
     "smoke": "node scripts/smoke.js",
+    "stats": "node scripts/stats.js",
     "api": "node src/bin/api.js",
     "worker": "node src/bin/worker.js",
     "test": "node --test test/*.test.js"
