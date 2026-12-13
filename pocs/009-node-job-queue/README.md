@@ -1,6 +1,6 @@
 # 009 · Background jobs with BullMQ: retries, DLQ, rate limit
 
-**Stack:** Node.js · **Week:** 7 · **Status:** in progress
+**Stack:** Node.js · **Week:** 7 · **Status:** done
 
 ## Problem
 Slow or flaky work (sending email, calling third-party APIs) should not run inside an HTTP request. It needs a durable queue that retries transient failures, parks permanent ones in a dead-letter queue, respects provider rate limits and shuts down without losing jobs.
@@ -110,4 +110,4 @@ Copy `.env.example` to `.env` (or export the variables) to point at another Redi
 - [x] Thu: Per-queue rate limit + graceful shutdown on SIGTERM
 - [x] Fri: Integration test for retry then DLQ path
 - [x] Sat: README with queue design and monitoring ideas
-- [ ] Sun: weekly review in DEVLOG.md
+- [x] Sun: weekly review in DEVLOG.md
