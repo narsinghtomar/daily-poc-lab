@@ -17,8 +17,8 @@ Each POC answers one engineering question, is time-boxed to a week, and ships in
 | 006 | [Infinite feed with FlashList, pagination and optimistic likes](pocs/006-rn-infinite-feed) | React Native | Done |
 | 007 | [RAG over markdown docs with citations](pocs/007-ai-rag-docs) | AI / LLM | Done |
 | 008 | [BLoC auth flow with token refresh interceptor (Dio)](pocs/008-flutter-bloc-auth) | Flutter | Done |
-| 009 | [Background jobs with BullMQ: retries, DLQ, rate limit](pocs/009-node-job-queue) | Node.js | In progress |
-| 010 | 100k-row table: virtualization + Web Worker CSV parsing | React / Next.js | Planned (week 8) |
+| 009 | [Background jobs with BullMQ: retries, DLQ, rate limit](pocs/009-node-job-queue) | Node.js | Done |
+| 010 | [100k-row table: virtualization + Web Worker CSV parsing](pocs/010-react-big-table) | React / Next.js | In progress |
 | 011 | Offline mutation queue with NetInfo + MMKV | React Native | Planned (week 9) |
 | 012 | Tool-calling agent over a small REST API | AI / LLM | Planned (week 10) |
 | 013 | CustomPainter charts with animations + golden tests | Flutter | Planned (week 11) |
