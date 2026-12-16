@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useCsvWorker, type ParseState } from './csv/useCsvWorker.ts'
 import { COLUMNS, FIXTURE_ROWS, FIXTURE_URL } from './data/schema.ts'
+import { VirtualTable } from './table/VirtualTable.tsx'
 
 type FixtureState =
   | { status: 'checking' }
@@ -33,8 +34,6 @@ function useFixture(): FixtureState {
 
 const formatMb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`
 
-const PREVIEW_ROWS = 5
-
 function ParsePanel({ state }: { state: ParseState }) {
   if (state.status === 'idle') return <p className="muted">Fetches and parses the CSV in a Web Worker.</p>
   if (state.status === 'error') return <p className="warn">Parse failed: {state.message}</p>
@@ -53,33 +52,10 @@ function ParsePanel({ state }: { state: ParseState }) {
     )
   }
   return (
-    <>
-      <p>
-        Parsed {state.rows.length.toLocaleString()} rows ({formatMb(state.bytes)}) in {Math.round(state.ms)} ms, off the
-        main thread.
-      </p>
-      <div className="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              {COLUMNS.map((c) => (
-                <th key={c}>{c}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {state.rows.slice(0, PREVIEW_ROWS).map((row) => (
-              <tr key={row.id}>
-                {COLUMNS.map((c) => (
-                  <td key={c}>{String(row[c])}</td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="muted">First {PREVIEW_ROWS} rows. The virtualized table comes next.</p>
-    </>
+    <p>
+      Parsed {state.rows.length.toLocaleString()} rows ({formatMb(state.bytes)}) in {Math.round(state.ms)} ms, off the
+      main thread.
+    </p>
   )
 }
 
@@ -110,7 +86,7 @@ export default function App() {
         <p className="muted">Columns: {COLUMNS.join(', ')}</p>
       </section>
 
-      <section aria-live="polite" className="card">
+      <section className="card">
         <h2>Parse</h2>
         <div className="actions">
           <button type="button" disabled={fixture.status !== 'ready'} onClick={() => start(FIXTURE_URL)}>
@@ -122,7 +98,13 @@ export default function App() {
             </button>
           )}
         </div>
-        <ParsePanel state={parse} />
+        <div aria-live="polite">
+          <ParsePanel state={parse} />
+        </div>
+        {/* Outside the live region: scrolling swaps rows, which must not be announced. */}
+        {parse.status === 'done' && (
+          <VirtualTable rows={parse.rows} label={`${parse.rows.length.toLocaleString()} parsed rows`} />
+        )}
       </section>
     </main>
   )

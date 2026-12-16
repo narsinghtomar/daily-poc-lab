@@ -3,7 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "fixture": "node scripts/generate-fixture.ts",
     "predev": "node scripts/generate-fixture.ts --if-missing",
@@ -15,6 +17,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@tanstack/react-virtual": "^3.15.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

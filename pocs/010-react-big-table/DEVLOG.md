@@ -9,3 +9,8 @@
 - Added an incremental RFC 4180 parser and a Web Worker that streams the fixture, parses it and posts throttled progress (bytes and rows) to a progress bar. 100,000 rows in about 450 ms of worker time; 24 Vitest tests, typecheck, lint and build clean; checked end to end in headless Chromium.
 - Learned: the worker's own `self` type comes from the WebWorker lib, which clashes with DOM in one tsconfig, so the worker declares the two members it uses instead.
 - 2026-12-15 (W8 Tue): Parse the 100k-row CSV in a Web Worker with streamed progress events to the UI
+
+## Wed
+- Replaced the 5-row preview with a TanStack Virtual table over all 100,000 rows: sticky header in the same scroll element, one CSS grid template for header and rows, fixed 32 px rows, ARIA grid roles. 26 to 38 rows in the DOM at any scroll position; 33 Vitest tests, typecheck, lint and build clean; checked in headless Chromium at the top, middle and end of the list.
+- Learned: with a sticky header inside the scroll element, the virtualizer's own range includes the rows hidden under the header (it has to render them), so the "rows on screen" status uses its own small calculation instead.
+- 2026-12-16 (W8 Wed): Render all 100k parsed rows in a TanStack Virtual table with a sticky header

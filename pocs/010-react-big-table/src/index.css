@@ -6,7 +6,14 @@
   --card: #ffffff;
   --border: #e3e3e6;
   --warn: #b45309;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --accent: #2563eb;
+  --stripe: #f4f4f6;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
   line-height: 1.5;
 }
 
@@ -18,6 +25,8 @@
     --card: #1c1c20;
     --border: #2e2e34;
     --warn: #f59e0b;
+    --accent: #60a5fa;
+    --stripe: #222227;
   }
 }
 
@@ -89,23 +98,72 @@ progress {
   height: 8px;
 }
 
-.table-scroll {
-  overflow-x: auto;
-}
-
-table {
-  border-collapse: collapse;
+/* Virtualized table. Row and header heights must match ROW_HEIGHT and HEADER_HEIGHT in src/table/columns.ts. */
+.vt-scroll {
+  height: min(60vh, 560px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
   font-size: 0.85rem;
-  white-space: nowrap;
+  /* Keep scroll-anchoring from fighting the virtualizer when rows mount above the viewport. */
+  overflow-anchor: none;
+  contain: strict;
 }
 
-th,
-td {
-  padding: 4px 10px;
+.vt-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.vt-inner {
+  position: relative;
+}
+
+.vt-row {
+  display: grid;
+  height: 32px;
+  align-items: center;
+}
+
+.vt-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 36px;
+  background: var(--card);
   border-bottom: 1px solid var(--border);
-  text-align: left;
+  font-weight: 600;
 }
 
-td {
-  white-space: pre;
+.vt-body {
+  position: relative;
+}
+
+.vt-body .vt-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  border-bottom: 1px solid var(--border);
+}
+
+.vt-odd {
+  background: var(--stripe);
+}
+
+.vt-cell {
+  padding: 0 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vt-end {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.vt-status {
+  margin: 8px 0 0;
+  font-variant-numeric: tabular-nums;
 }

@@ -16,13 +16,19 @@ Admin and reporting screens regularly get handed a CSV export with tens of thous
 - **Progress events:** bytes read (from the raw stream, so they match `Content-Length`) and rows parsed, throttled to one message per 50 ms; the UI shows a progress bar, or an indeterminate one if the size is unknown or the body is compressed
 - Cancel or restart terminates the worker, which also aborts its fetch, so a stale job can never overwrite newer state
 - Bad input fails loudly with the record number: wrong header, wrong field count, non-numeric values, an unclosed quote, or a runaway record over 1M characters
+- **Virtualized table (TanStack Virtual):** all 100,000 parsed rows are scrollable, but only the visible rows plus 10 of overscan are in the DOM (about 26 to 38 rows). Fixed 32 px rows, so the scroll height is computed, not measured: 100,000 × 32 + 36 px header = 3,200,036 px, checked in the browser
+- **Sticky header without JS scroll syncing:** header and rows share one scroll element on both axes; the header is `position: sticky; top: 0` and the virtualizer gets `scrollMargin` equal to the header height, so rows start below it
+- One CSS grid template, built from the column config, is used by the header and every row, so columns cannot drift out of alignment
+- Column config (`src/table/columns.ts`) owns labels, widths, alignment and formatting: grouped salaries, one-decimal scores, Yes/No, and multi-line notes collapsed to one line with the full text in a tooltip
+- ARIA grid roles with `aria-rowcount` / `aria-rowindex`, so assistive tech knows the real size of a table it only sees a slice of; the scroll element is focusable for keyboard scrolling, and the table sits outside the live region so scrolling is not announced
+- A status line shows which rows are on screen (excluding rows hidden under the sticky header) and how many rows are in the DOM
 
 ## Run
 ```bash
 yarn install
 yarn fixture       # writes public/data/rows-100k.csv (gitignored, about 0.3 s)
 yarn dev           # http://localhost:5173, also generates the fixture first if missing
-yarn test          # generator, CSV parser and loader tests (Vitest)
+yarn test          # generator, CSV parser, loader and table layout tests (Vitest)
 yarn typecheck && yarn lint
 yarn build         # note: the fixture is copied into dist/data/
 ```
@@ -44,8 +50,11 @@ Project created with `yarn create vite . --template react-ts`, then trimmed.
 | `src/csv/parse.worker.ts` | Worker entry: fetch, validate content type, run `loadRows`, post progress and result |
 | `src/csv/protocol.ts` | Typed messages between the worker and the main thread |
 | `src/csv/useCsvWorker.ts` | React hook: one worker per job, `idle / parsing / done / error` state, cancel |
+| `src/table/columns.ts` | Column labels, widths, alignment, formatters; grid template, row and header heights, visible-row range |
+| `src/table/VirtualTable.tsx` | `useVirtualizer` table: sticky header, absolutely positioned rows, ARIA grid roles, status line |
+| `src/table/columns.test.ts` | Formatting, column order, grid template, visible range at top, middle, end and edge cases |
 | `src/csv/*.test.ts` | Every chunk size down to 1 char, CR/LF split across chunks, round trip of the generator through a byte stream, progress throttling, error messages |
-| `src/App.tsx` | App shell: fixture check, parse button, progress bar, first-rows preview |
+| `src/App.tsx` | App shell: fixture check, parse button, progress bar, virtualized table |
 
 ## What I'd do in production
 - Never ship a 10 MB CSV as a static asset: stream it from object storage with compression (`Content-Encoding: br` brings this file down a lot) or move to a paginated API
@@ -53,6 +62,8 @@ Project created with `yarn create vite . --template react-ts`, then trimmed.
 - Validate uploads against the schema (column count, types) and report the first bad line rather than failing silently
 - For millions of rows, post columnar typed arrays (`Float64Array` per numeric column) as transferables instead of an array of objects: structured clone of 100k objects is cheap, of 5M it is not
 - Run sort and filter in the same worker that owns the data, so rows cross the thread boundary once
+- Browsers cap element height (around 16-33M px depending on the engine), so at 32 px a row a single scroll element tops out near 500k-1M rows; beyond that, scale the scroll position or page the data
+- Resizable columns and variable row heights: keep widths in state feeding the same grid template, and switch to `measureElement` only if rows really need to grow
 
 ## Interview talking points
 - Why a seeded generator instead of `Math.random()`: reproducible fixtures make performance regressions visible, and failing tests can be replayed exactly
@@ -60,12 +71,15 @@ Project created with `yarn create vite . --template react-ts`, then trimmed.
 - Streaming writes with backpressure (`write()` returns false, wait for `drain`) keep memory flat however many rows you ask for
 - A streaming CSV parser must keep state across chunks: a chunk can end inside a quoted field, between the two quotes of a `""` escape, or between CR and LF. The tests feed the input 1 character at a time to prove it
 - `TextDecoder.decode(chunk, { stream: true })` matters for the same reason: `ü` is two bytes and can be split across network chunks
+- Virtualization turns DOM cost from O(rows) into O(viewport): 100,000 rows × 11 cells would be 1.1M nodes; the table renders about 300 cells at any time
+- Fixed row height keeps it simple and exact: no measuring, `scrollHeight` is arithmetic, and jumping to row 50,000 is `index × 32`
+- Sticky header inside the scroll element beats two synced scroll containers: no `onScroll` handler copying `scrollLeft`, so no one-frame lag between header and body
 - Progress is throttled in the worker, not the UI: one `postMessage` per 64 KB chunk is about 160 React renders for a 10 MB file, most of which the screen cannot show
 
 ## Daily plan
 - [x] Mon: Vite react-ts setup, generate 100k-row CSV fixture
 - [x] Tue: Parse CSV in a Web Worker, progress events to UI
-- [ ] Wed: Virtualized table (TanStack Virtual) with sticky header
+- [x] Wed: Virtualized table (TanStack Virtual) with sticky header
 - [ ] Thu: Sort + filter off main thread
 - [ ] Fri: Measure main-thread blocking before/after, record numbers
 - [ ] Sat: README with profiler screenshots
