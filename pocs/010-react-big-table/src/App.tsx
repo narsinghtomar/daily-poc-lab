@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
-import { useCsvWorker, type ParseState } from './csv/useCsvWorker.ts'
-import { COLUMNS, FIXTURE_ROWS, FIXTURE_URL } from './data/schema.ts'
+import { useCallback, useEffect, useState } from 'react'
+import { useCsvWorker, type ParseState, type ViewState } from './csv/useCsvWorker.ts'
+import { COLUMNS, FIXTURE_ROWS, FIXTURE_URL, type Column } from './data/schema.ts'
+import { FilterBar } from './query/FilterBar.tsx'
+import { nextSort } from './query/engine.ts'
 import { VirtualTable } from './table/VirtualTable.tsx'
 
 type FixtureState =
@@ -59,9 +61,24 @@ function ParsePanel({ state }: { state: ParseState }) {
   )
 }
 
+function ViewStatus({ view, total }: { view: ViewState; total: number }) {
+  if (view.pending) return <p className="muted">Sorting and filtering in the worker…</p>
+  if (!view.indices || view.ms === null) return <p className="muted">Click a column header to sort.</p>
+  const shown = view.indices.length
+  return (
+    <p className="muted">
+      {shown === total ? `All ${total.toLocaleString()} rows` : `${shown.toLocaleString()} of ${total.toLocaleString()} rows match`}{' '}
+      · {Math.round(view.ms)} ms in the worker
+    </p>
+  )
+}
+
 export default function App() {
   const fixture = useFixture()
-  const { state: parse, start, cancel } = useCsvWorker()
+  const { state: parse, view, start, cancel, update } = useCsvWorker()
+  const onFilter = useCallback((filter: string) => update({ filter }), [update])
+  const onColumn = useCallback((filterColumn: Column | null) => update({ filterColumn }), [update])
+  const onSort = useCallback((key: Column) => update({ sort: nextSort(view.query.sort, key) }), [update, view.query.sort])
   return (
     <main>
       <h1>100k-row table</h1>
@@ -103,7 +120,19 @@ export default function App() {
         </div>
         {/* Outside the live region: scrolling swaps rows, which must not be announced. */}
         {parse.status === 'done' && (
-          <VirtualTable rows={parse.rows} label={`${parse.rows.length.toLocaleString()} parsed rows`} />
+          <>
+            <FilterBar column={view.query.filterColumn} onFilter={onFilter} onColumn={onColumn} />
+            <div aria-live="polite">
+              <ViewStatus view={view} total={parse.rows.length} />
+            </div>
+            <VirtualTable
+              rows={parse.rows}
+              indices={view.indices}
+              sort={view.query.sort}
+              onSort={onSort}
+              label={`${parse.rows.length.toLocaleString()} parsed rows`}
+            />
+          </>
         )}
       </section>
     </main>

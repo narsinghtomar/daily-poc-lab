@@ -22,13 +22,19 @@ Admin and reporting screens regularly get handed a CSV export with tens of thous
 - Column config (`src/table/columns.ts`) owns labels, widths, alignment and formatting: grouped salaries, one-decimal scores, Yes/No, and multi-line notes collapsed to one line with the full text in a tooltip
 - ARIA grid roles with `aria-rowcount` / `aria-rowindex`, so assistive tech knows the real size of a table it only sees a slice of; the scroll element is focusable for keyboard scrolling, and the table sits outside the live region so scrolling is not announced
 - A status line shows which rows are on screen (excluding rows hidden under the sticky header) and how many rows are in the DOM
+- **Sort and filter off the main thread:** after parsing, the same worker keeps the rows and answers queries with a `Uint32Array` of row indices, transferred (not copied). The rows cross the thread boundary once; every sort or filter after that moves about 4 bytes per matching row
+- Click a header to sort ascending, descending, then back to file order (`aria-sort` on the header). Sorts are stable in both directions: equal values keep file order. Text uses `Intl.Collator` (case- and accent-insensitive, numeric-aware); numbers, dates and booleans compare directly
+- Filter is a case-insensitive substring over what the table shows (so `120,000` matches a salary, and a note's newline is a space), on all columns or one; it never matches across two columns
+- Each sorted order and each column's search text is built once and cached in the worker. On 100k rows (Node, warm JIT): first sort by name about 190 ms, then under 1 ms; first all-column filter about 240 ms, then about 17 ms
+- Stale results cannot win: the filter box is debounced (150 ms), the worker drops queries superseded while it was busy, and the hook ignores any result whose id is not the latest. The current order stays on screen until the new one arrives, and a new order scrolls back to the top
+- Checked in headless Chromium: sort, re-sort, filter, column filter, no-match and reset, with a `longtask` observer on the main thread reporting no long tasks throughout
 
 ## Run
 ```bash
 yarn install
 yarn fixture       # writes public/data/rows-100k.csv (gitignored, about 0.3 s)
 yarn dev           # http://localhost:5173, also generates the fixture first if missing
-yarn test          # generator, CSV parser, loader and table layout tests (Vitest)
+yarn test          # generator, CSV parser, loader, table layout and query engine tests (Vitest)
 yarn typecheck && yarn lint
 yarn build         # note: the fixture is copied into dist/data/
 ```
@@ -47,21 +53,26 @@ Project created with `yarn create vite . --template react-ts`, then trimmed.
 | `src/csv/parser.ts` | Incremental RFC 4180 parser: chunk-boundary safe (quotes, `""` escapes, CRLF), skips blank lines, record-numbered errors |
 | `src/csv/rows.ts` | Header check and record to typed `Row` conversion |
 | `src/csv/load.ts` | `ReadableStream<Uint8Array>` to `Row[]` with throttled progress; no worker APIs, so it is tested in Node |
-| `src/csv/parse.worker.ts` | Worker entry: fetch, validate content type, run `loadRows`, post progress and result |
+| `src/csv/parse.worker.ts` | Worker entry: fetch, validate content type, run `loadRows`, post progress and rows; then keep the rows and answer queries with transferred index arrays, newest query only |
 | `src/csv/protocol.ts` | Typed messages between the worker and the main thread |
-| `src/csv/useCsvWorker.ts` | React hook: one worker per job, `idle / parsing / done / error` state, cancel |
+| `src/csv/useCsvWorker.ts` | React hook: one worker per job, `idle / parsing / done / error` state, cancel; `update(patch)` sends sort/filter queries with ids and keeps only the latest answer |
+| `src/query/engine.ts` | `QueryEngine`: stable cached sort orders per column and direction, cached lowercase search text, filter over a sorted order; `nextSort` header cycle. No worker APIs, so tested in Node |
+| `src/query/FilterBar.tsx` | Debounced filter box and column picker |
+| `src/query/engine.test.ts` | Numeric, text, boolean sorts, stability, filter on display text, column scope, no cross-column matches, cache safety, and a 5,000-row comparison against a naive sort and filter |
 | `src/table/columns.ts` | Column labels, widths, alignment, formatters; grid template, row and header heights, visible-row range |
-| `src/table/VirtualTable.tsx` | `useVirtualizer` table: sticky header, absolutely positioned rows, ARIA grid roles, status line |
+| `src/table/VirtualTable.tsx` | `useVirtualizer` table over an optional index list: sticky sortable header, absolutely positioned rows, ARIA grid roles, status line |
 | `src/table/columns.test.ts` | Formatting, column order, grid template, visible range at top, middle, end and edge cases |
 | `src/csv/*.test.ts` | Every chunk size down to 1 char, CR/LF split across chunks, round trip of the generator through a byte stream, progress throttling, error messages |
-| `src/App.tsx` | App shell: fixture check, parse button, progress bar, virtualized table |
+| `src/App.tsx` | App shell: fixture check, parse button, progress bar, filter bar, query status, virtualized table |
 
 ## What I'd do in production
 - Never ship a 10 MB CSV as a static asset: stream it from object storage with compression (`Content-Encoding: br` brings this file down a lot) or move to a paginated API
 - Keep generated fixtures out of git; generate them in CI from a pinned seed and record the hash
 - Validate uploads against the schema (column count, types) and report the first bad line rather than failing silently
 - For millions of rows, post columnar typed arrays (`Float64Array` per numeric column) as transferables instead of an array of objects: structured clone of 100k objects is cheap, of 5M it is not
-- Run sort and filter in the same worker that owns the data, so rows cross the thread boundary once
+- Warm the all-column search text in the worker right after parsing, or build it during the parse, so the first filter is not the slow one
+- For server-sized data, push sort and filter to the API or a database (or DuckDB-Wasm/SQLite in the worker) instead of hand-written loops; the index-list protocol stays the same
+- Persist the query in the URL so a sorted, filtered view can be shared and survives reload
 - Browsers cap element height (around 16-33M px depending on the engine), so at 32 px a row a single scroll element tops out near 500k-1M rows; beyond that, scale the scroll position or page the data
 - Resizable columns and variable row heights: keep widths in state feeding the same grid template, and switch to `measureElement` only if rows really need to grow
 
@@ -74,13 +85,16 @@ Project created with `yarn create vite . --template react-ts`, then trimmed.
 - Virtualization turns DOM cost from O(rows) into O(viewport): 100,000 rows × 11 cells would be 1.1M nodes; the table renders about 300 cells at any time
 - Fixed row height keeps it simple and exact: no measuring, `scrollHeight` is arithmetic, and jumping to row 50,000 is `index × 32`
 - Sticky header inside the scroll element beats two synced scroll containers: no `onScroll` handler copying `scrollLeft`, so no one-frame lag between header and body
+- Sort and filter return indices, not rows: a `Uint32Array` is transferable, so posting 100k results is a pointer handoff instead of a structured clone of 100k objects, and the main thread keeps its one copy of the rows
+- Stable sort with a tie-break on the original index, in both directions: negating the comparator alone would reverse ties on descending sorts, and rows would jump around when you flip the direction
+- Three layers against stale results: debounce in the UI, drop superseded work in the worker, and request ids on the way back. Debounce alone fails as soon as one query is slower than the next keystroke
 - Progress is throttled in the worker, not the UI: one `postMessage` per 64 KB chunk is about 160 React renders for a 10 MB file, most of which the screen cannot show
 
 ## Daily plan
 - [x] Mon: Vite react-ts setup, generate 100k-row CSV fixture
 - [x] Tue: Parse CSV in a Web Worker, progress events to UI
 - [x] Wed: Virtualized table (TanStack Virtual) with sticky header
-- [ ] Thu: Sort + filter off main thread
+- [x] Thu: Sort + filter off main thread
 - [ ] Fri: Measure main-thread blocking before/after, record numbers
 - [ ] Sat: README with profiler screenshots
 - [ ] Sun: weekly review in DEVLOG.md
