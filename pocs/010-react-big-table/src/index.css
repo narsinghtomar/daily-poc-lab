@@ -222,3 +222,30 @@ progress {
   margin-inline-start: 4px;
   font-size: 0.7em;
 }
+
+/* Baseline table: rows in normal flow, one per data row. */
+.pt-body .vt-row {
+  border-bottom: 1px solid var(--border);
+}
+
+.blocking dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.blocking dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.blocking dd {
+  margin: 0;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.mode {
+  margin: 8px 0 0;
+}

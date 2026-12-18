@@ -28,18 +28,41 @@ Admin and reporting screens regularly get handed a CSV export with tens of thous
 - Each sorted order and each column's search text is built once and cached in the worker. On 100k rows (Node, warm JIT): first sort by name about 190 ms, then under 1 ms; first all-column filter about 240 ms, then about 17 ms
 - Stale results cannot win: the filter box is debounced (150 ms), the worker drops queries superseded while it was busy, and the hook ignores any result whose id is not the latest. The current order stays on screen until the new one arrives, and a new order scrolls back to the top
 - Checked in headless Chromium: sort, re-sort, filter, column filter, no-match and reset, with a `longtask` observer on the main thread reporting no long tasks throughout
+- **Main-thread blocking, measured:** a live panel in the app counts long tasks (over 50 ms), the longest one and blocking time (the part of each task beyond 50 ms, as Total Blocking Time defines it), reset on every parse and query
+- **Baseline modes for before/after**, picked from the URL so the same build can be measured both ways: `?baseline` parses, sorts and filters on the main thread (same parser and query engine, so only *where* the work runs changes), and `?render=plain` mounts every row instead of virtualizing
+- `yarn measure` drives all four combinations in headless Chromium against the production build, with a `longtask` observer installed before any app code, and writes the median of 3 runs to [`perf/results.md`](perf/results.md)
+
+## Results
+Headless Chromium 158, 4 vCPUs, production build, median of 3 runs. Full table and method: [`perf/results.md`](perf/results.md).
+
+| Action | Before (main thread, all rows in the DOM) | Main thread, virtualized | After (worker, virtualized) |
+|---|---:|---:|---:|
+| Parse 100k rows | 2,278 ms blocking, longest task 2,059 ms | 110 ms, longest 160 ms | **20 ms**, longest 70 ms |
+| Sort by name | 92,152 ms blocking, longest 92,202 ms | 166 ms, longest 216 ms | **0 ms**, no long tasks |
+| Filter "berlin" | 2,140 ms blocking, longest 1,288 ms | 136 ms, longest 186 ms | **0 ms**, no long tasks |
+
+What the numbers say:
+- **Virtualization is the big win.** Mounting 1.1M cells costs seconds on every change, and re-sorting 100k keyed rows freezes the tab for over a minute and a half (React reorders every DOM row). Virtualizing cuts blocking time by 15x to over 500x before any worker is involved
+- **The worker removes the rest.** Sort and filter go from one 150-220 ms freeze to zero long tasks. Parsing goes from 110 ms to 20 ms of blocking: the one remaining long task (about 70 ms) is on the main thread when the rows arrive, most likely the structured-clone deserialization of 100k objects plus the first table render
+- **Off the main thread is not faster, it is non-blocking.** The worker's first filter takes longer end to end (800 ms vs 453 ms: 150 ms debounce, building the search text, two message hops), but the page keeps scrolling and typing the whole time
+- The worker alone does not save a non-virtualized table: with every row in the DOM, blocking is about the same whichever thread parses, because rendering dominates
+- Wall time in the all-rows modes is far above blocking time (15 s vs 2 s for parsing); the gap is browser work outside the reported long tasks (style, layout and paint of a 3.2M px page, GC) and was not broken down further here
+
 
 ## Run
 ```bash
 yarn install
 yarn fixture       # writes public/data/rows-100k.csv (gitignored, about 0.3 s)
 yarn dev           # http://localhost:5173, also generates the fixture first if missing
-yarn test          # generator, CSV parser, loader, table layout and query engine tests (Vitest)
+yarn test          # generator, CSV parser, loader, table layout, query engine and blocking-summary tests (Vitest)
+yarn build && yarn measure   # before/after blocking numbers into perf/results.md (about 13 min, mostly the no-virtualization modes)
 yarn typecheck && yarn lint
 yarn build         # note: the fixture is copied into dist/data/
 ```
 
 Generator options: `node scripts/generate-fixture.ts --rows 1000000 --seed 7 --out /tmp/big.csv`. Scripts run as TypeScript directly through Node's built-in type stripping (Node 22.18+), so there is no ts-node or build step.
+
+`yarn measure` needs a Chromium for Playwright: run `yarn playwright install chromium` once if you do not have one. Open `/?baseline`, `/?render=plain` or `/?baseline&render=plain` in `yarn dev` or `yarn preview` to try the baselines by hand.
 
 Project created with `yarn create vite . --template react-ts`, then trimmed.
 
@@ -63,7 +86,17 @@ Project created with `yarn create vite . --template react-ts`, then trimmed.
 | `src/table/VirtualTable.tsx` | `useVirtualizer` table over an optional index list: sticky sortable header, absolutely positioned rows, ARIA grid roles, status line |
 | `src/table/columns.test.ts` | Formatting, column order, grid template, visible range at top, middle, end and edge cases |
 | `src/csv/*.test.ts` | Every chunk size down to 1 char, CR/LF split across chunks, round trip of the generator through a byte stream, progress throttling, error messages |
-| `src/App.tsx` | App shell: fixture check, parse button, progress bar, filter bar, query status, virtualized table |
+| `src/perf/blocking.ts` | Pure long-task maths: summary (count, longest, blocking time), time-window filter, formatting; shared by the app and the benchmark |
+| `src/perf/recorder.ts` | `PerformanceObserver('longtask')` recorder with reset; null where the Long Tasks API is missing |
+| `src/perf/BlockingPanel.tsx` | Live long-task counters, reset on each parse and query |
+| `src/perf/mode.ts` | Reads `?baseline` and `?render=plain` from the URL |
+| `src/baseline/parseText.ts` | Naive whole-string synchronous parse, with the same parser and row conversion as the worker |
+| `src/baseline/useMainThreadCsv.ts` | Same interface as `useCsvWorker`, but parse, sort and filter run on the main thread |
+| `src/baseline/PlainTable.tsx` | Same grid and formatters as `VirtualTable`, one DOM row per data row |
+| `src/perf/*.test.ts`, `src/baseline/*.test.ts` | Blocking maths, URL modes, and the sync parse matching the streamed parse row for row |
+| `scripts/measure-blocking.ts` | Playwright benchmark: `vite preview`, four modes, parse/sort/filter, median of N runs, Markdown report |
+| `perf/results.md` | The recorded numbers |
+| `src/App.tsx` | App shell: fixture check, parse button, progress bar, filter bar, query status, virtualized table, blocking panel |
 
 ## What I'd do in production
 - Never ship a 10 MB CSV as a static asset: stream it from object storage with compression (`Content-Encoding: br` brings this file down a lot) or move to a paginated API
@@ -95,6 +128,6 @@ Project created with `yarn create vite . --template react-ts`, then trimmed.
 - [x] Tue: Parse CSV in a Web Worker, progress events to UI
 - [x] Wed: Virtualized table (TanStack Virtual) with sticky header
 - [x] Thu: Sort + filter off main thread
-- [ ] Fri: Measure main-thread blocking before/after, record numbers
+- [x] Fri: Measure main-thread blocking before/after, record numbers
 - [ ] Sat: README with profiler screenshots
 - [ ] Sun: weekly review in DEVLOG.md

@@ -19,3 +19,8 @@
 - The parse worker now keeps the rows and sorts and filters them on request, answering with a transferred `Uint32Array` of row indices. Click-to-sort headers (stable, collator-based for text), a debounced filter on all columns or one, cached sort orders and search text, and latest-query-wins ids. 44 Vitest tests, typecheck, lint and build clean; checked in headless Chromium with a long-task observer that saw no main-thread long tasks.
 - Learned: sorting a `Uint32Array` of indices with a comparator works fine and keeps the rows untouched, but a descending sort has to keep the index tie-break ascending, or equal salaries swap order every time you flip the direction.
 - 2026-12-17 (W8 Thu): Sort and filter the 100k rows in the worker that owns them, returning transferred index arrays
+
+## Fri
+- Measured main-thread blocking before and after: a live long-task panel in the app, `?baseline` (parse, sort and filter on the main thread) and `?render=plain` (no virtualization) modes over the same build, and a Playwright benchmark (`yarn measure`) that records long tasks around parse, sort and filter in all four combinations. Results in `perf/results.md` and the README: parsing goes from 2,278 ms of blocking to 20 ms, sorting from 92 s to none, filtering from 2,140 ms to none. 57 Vitest tests, typecheck, lint and build clean.
+- Learned: virtualization, not the worker, is most of the win; with every row in the DOM the worker barely changes blocking time, and a keyed re-sort of 100k mounted rows froze the page for over 90 s. The last 70 ms long task in the optimized app is the main thread receiving the 100k parsed rows.
+- 2026-12-18 (W8 Fri): Measure main-thread blocking before and after with baseline modes and a Playwright long-task benchmark
