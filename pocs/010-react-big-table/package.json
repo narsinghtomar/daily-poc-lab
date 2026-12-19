@@ -15,7 +15,8 @@
     "lint": "oxlint",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "measure": "node scripts/measure-blocking.ts"
+    "measure": "node scripts/measure-blocking.ts",
+    "profiles": "node scripts/capture-profiles.ts"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.15.0",

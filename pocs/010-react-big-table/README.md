@@ -31,6 +31,7 @@ Admin and reporting screens regularly get handed a CSV export with tens of thous
 - **Main-thread blocking, measured:** a live panel in the app counts long tasks (over 50 ms), the longest one and blocking time (the part of each task beyond 50 ms, as Total Blocking Time defines it), reset on every parse and query
 - **Baseline modes for before/after**, picked from the URL so the same build can be measured both ways: `?baseline` parses, sorts and filters on the main thread (same parser and query engine, so only *where* the work runs changes), and `?render=plain` mounts every row instead of virtualizing
 - `yarn measure` drives all four combinations in headless Chromium against the production build, with a `longtask` observer installed before any app code, and writes the median of 3 runs to [`perf/results.md`](perf/results.md)
+- **Profiler screenshots from real traces:** `yarn profiles` records a Chrome performance trace (the same format the DevTools Performance panel saves) of parse, sort and filter in the app and in the main-thread baseline, then draws the main-thread and worker lanes from it on one time scale. Actions are bracketed with `performance.mark()`, which shows up in the trace, so the timeline knows where each one starts
 
 ## Results
 Headless Chromium 158, 4 vCPUs, production build, median of 3 runs. Full table and method: [`perf/results.md`](perf/results.md).
@@ -48,6 +49,26 @@ What the numbers say:
 - The worker alone does not save a non-virtualized table: with every row in the DOM, blocking is about the same whichever thread parses, because rendering dominates
 - Wall time in the all-rows modes is far above blocking time (15 s vs 2 s for parsing); the gap is browser work outside the reported long tasks (style, layout and paint of a 3.2M px page, GC) and was not broken down further here
 
+## Profiles
+Recorded with `yarn profiles` (production build, headless Chromium, 4 vCPUs, one run each, so the numbers are a little different from the medians above). Both timelines use the same time scale. Each bar is one top-level scheduler task (`RunTask` in the trace); orange is a long task and red is its blocking part, the time beyond the first 50 ms.
+
+![Worker timeline: the main thread stays in short tasks while the worker runs the long ones](docs/profiles/timeline-worker.png)
+
+![Main-thread timeline: parse, sort and filter each end in one long blocking task](docs/profiles/timeline-main-thread.png)
+
+How to read them:
+- **Before:** each action ends in one long task on the main thread (214 ms for parse, 275 ms for sort, 233 ms for filter in this run). Nothing else can run during those: no scrolling, typing or painting
+- **After:** the same long tasks are still there, but in the worker lane. The worker's sort (245 ms) and filter (258 ms) tasks would have frozen the page; on the main thread there are only short tasks: progress messages, React commits and the filter box's keystrokes
+- The one long task left on the main thread in the worker run (about 100 ms) comes right after the worker's parse finishes: it is the main thread receiving 100,000 row objects and rendering the first table, the same task `yarn measure` reports
+- The worker's sort and filter look *longer* than the main thread's (first sort builds the collator order, first filter builds the search text, plus the 150 ms debounce before the filter starts). That is the trade: the work is not faster, it is somewhere the user does not feel it
+
+What the app shows after each run (the blocking panel counts only the last action, the filter):
+
+| After (worker) | Before (main thread) |
+|---|---|
+| ![App after a worker run: 0 long tasks during the filter](docs/profiles/app-worker.png) | ![App after a main-thread run: one long task during the filter](docs/profiles/app-main-thread.png) |
+
+The raw traces are written to `perf/traces/` (gitignored). Load one into Chrome DevTools > Performance (*Load profile*) to see the full flame chart, including which functions fill each long task.
 
 ## Run
 ```bash
@@ -56,13 +77,14 @@ yarn fixture       # writes public/data/rows-100k.csv (gitignored, about 0.3 s)
 yarn dev           # http://localhost:5173, also generates the fixture first if missing
 yarn test          # generator, CSV parser, loader, table layout, query engine and blocking-summary tests (Vitest)
 yarn build && yarn measure   # before/after blocking numbers into perf/results.md (about 13 min, mostly the no-virtualization modes)
+yarn build && yarn profiles  # traces into perf/traces/, timeline and app screenshots into docs/profiles/ (about 20 s)
 yarn typecheck && yarn lint
 yarn build         # note: the fixture is copied into dist/data/
 ```
 
 Generator options: `node scripts/generate-fixture.ts --rows 1000000 --seed 7 --out /tmp/big.csv`. Scripts run as TypeScript directly through Node's built-in type stripping (Node 22.18+), so there is no ts-node or build step.
 
-`yarn measure` needs a Chromium for Playwright: run `yarn playwright install chromium` once if you do not have one. Open `/?baseline`, `/?render=plain` or `/?baseline&render=plain` in `yarn dev` or `yarn preview` to try the baselines by hand.
+`yarn measure` and `yarn profiles` need a Chromium for Playwright: run `yarn playwright install chromium` once if you do not have one. Open `/?baseline`, `/?render=plain` or `/?baseline&render=plain` in `yarn dev` or `yarn preview` to try the baselines by hand.
 
 Project created with `yarn create vite . --template react-ts`, then trimmed.
 
@@ -96,6 +118,11 @@ Project created with `yarn create vite . --template react-ts`, then trimmed.
 | `src/perf/*.test.ts`, `src/baseline/*.test.ts` | Blocking maths, URL modes, and the sync parse matching the streamed parse row for row |
 | `scripts/measure-blocking.ts` | Playwright benchmark: `vite preview`, four modes, parse/sort/filter, median of N runs, Markdown report |
 | `perf/results.md` | The recorded numbers |
+| `src/perf/trace.ts` | Chrome trace to timeline: finds the marked page's main thread and its worker, top-level `RunTask`s without nested ones, clipped to the marks |
+| `src/perf/timelineSvg.ts` | Timeline to a standalone SVG: a lane per thread, long tasks and their blocking part highlighted, action marks, shared time scale |
+| `src/perf/trace.test.ts` | Thread selection, nesting, clipping, marks, both trace formats, and what the SVG draws |
+| `scripts/capture-profiles.ts` | Playwright: traces parse, sort and filter in the app and the baseline, writes the traces and the PNG screenshots |
+| `docs/profiles/` | The screenshots used in this README |
 | `src/App.tsx` | App shell: fixture check, parse button, progress bar, filter bar, query status, virtualized table, blocking panel |
 
 ## What I'd do in production
@@ -121,6 +148,7 @@ Project created with `yarn create vite . --template react-ts`, then trimmed.
 - Sort and filter return indices, not rows: a `Uint32Array` is transferable, so posting 100k results is a pointer handoff instead of a structured clone of 100k objects, and the main thread keeps its one copy of the rows
 - Stable sort with a tie-break on the original index, in both directions: negating the comparator alone would reverse ties on descending sorts, and rows would jump around when you flip the direction
 - Three layers against stale results: debounce in the UI, drop superseded work in the worker, and request ids on the way back. Debounce alone fails as soon as one query is slower than the next keystroke
+- Measure from traces, not just counters: the long-task count says *that* the page froze, the trace says *which thread* and *when*, which is how the remaining 100 ms main-thread task was pinned to receiving the parsed rows
 - Progress is throttled in the worker, not the UI: one `postMessage` per 64 KB chunk is about 160 React renders for a 10 MB file, most of which the screen cannot show
 
 ## Daily plan
@@ -129,5 +157,5 @@ Project created with `yarn create vite . --template react-ts`, then trimmed.
 - [x] Wed: Virtualized table (TanStack Virtual) with sticky header
 - [x] Thu: Sort + filter off main thread
 - [x] Fri: Measure main-thread blocking before/after, record numbers
-- [ ] Sat: README with profiler screenshots
+- [x] Sat: README with profiler screenshots
 - [ ] Sun: weekly review in DEVLOG.md

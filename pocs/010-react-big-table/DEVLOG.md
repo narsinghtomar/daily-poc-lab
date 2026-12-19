@@ -24,3 +24,8 @@
 - Measured main-thread blocking before and after: a live long-task panel in the app, `?baseline` (parse, sort and filter on the main thread) and `?render=plain` (no virtualization) modes over the same build, and a Playwright benchmark (`yarn measure`) that records long tasks around parse, sort and filter in all four combinations. Results in `perf/results.md` and the README: parsing goes from 2,278 ms of blocking to 20 ms, sorting from 92 s to none, filtering from 2,140 ms to none. 57 Vitest tests, typecheck, lint and build clean.
 - Learned: virtualization, not the worker, is most of the win; with every row in the DOM the worker barely changes blocking time, and a keyed re-sort of 100k mounted rows froze the page for over 90 s. The last 70 ms long task in the optimized app is the main thread receiving the 100k parsed rows.
 - 2026-12-18 (W8 Fri): Measure main-thread blocking before and after with baseline modes and a Playwright long-task benchmark
+
+## Sat
+- Added profiler screenshots to the README: `yarn profiles` records a Chrome trace of parse, sort and filter in the app and the main-thread baseline, turns it into main-thread and worker lanes on one time scale, and screenshots the timelines and the app. 68 Vitest tests, typecheck, lint and build clean.
+- Learned: the long tasks do not disappear with a worker, they move lanes; the trace makes that visible in a way the long-task counter cannot. `RunTask` events nest, so counting every one double-counts busy time; keep only top-level ones.
+- 2026-12-19 (W8 Sat): Add profiler screenshots to the big table README from recorded Chrome traces
