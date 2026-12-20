@@ -1,6 +1,6 @@
 # 010 · 100k-row table: virtualization + Web Worker CSV parsing
 
-**Stack:** React / Next.js · **Week:** 8 · **Status:** in progress
+**Stack:** React / Next.js · **Week:** 8 · **Status:** done
 
 ## Problem
 Admin and reporting screens regularly get handed a CSV export with tens of thousands of rows. Parsing it on the main thread and rendering every row freezes the tab for seconds. This POC loads a 100k-row CSV while keeping the UI responsive.
@@ -158,4 +158,4 @@ Project created with `yarn create vite . --template react-ts`, then trimmed.
 - [x] Thu: Sort + filter off main thread
 - [x] Fri: Measure main-thread blocking before/after, record numbers
 - [x] Sat: README with profiler screenshots
-- [ ] Sun: weekly review in DEVLOG.md
+- [x] Sun: weekly review in DEVLOG.md

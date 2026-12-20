@@ -29,3 +29,31 @@
 - Added profiler screenshots to the README: `yarn profiles` records a Chrome trace of parse, sort and filter in the app and the main-thread baseline, turns it into main-thread and worker lanes on one time scale, and screenshots the timelines and the app. 68 Vitest tests, typecheck, lint and build clean.
 - Learned: the long tasks do not disappear with a worker, they move lanes; the trace makes that visible in a way the long-task counter cannot. `RunTask` events nest, so counting every one double-counts busy time; keep only top-level ones.
 - 2026-12-19 (W8 Sat): Add profiler screenshots to the big table README from recorded Chrome traces
+
+## Weekly review
+
+### What worked
+- Building the fixture first, seeded and full of RFC 4180 edge cases. Every later day had a fixed 10 MB input with known record and line counts, so parser bugs failed tests instead of showing up as odd rows, and benchmark numbers were comparable between runs.
+- Keeping the hard parts free of worker and DOM APIs (`loadRows`, `QueryEngine`, the blocking and trace maths). They run in Node under Vitest, so 68 tests cover the logic, and the worker and hooks stay thin wiring.
+- Feeding the parser one character at a time in tests. It is the cheapest way to prove that state survives every chunk boundary: inside a quote, between the two quotes of `""`, between CR and LF, inside a multi-byte character.
+- Answering queries with a transferred `Uint32Array` of indices. The 100k rows cross the thread boundary once; after that a sort or filter moves about 4 bytes per row, and the main thread keeps one copy of the data.
+- Baseline modes in the same build (`?baseline`, `?render=plain`). Only *where* the work runs changes, so the before/after comparison is honest, and it showed the surprise of the week: virtualization, not the worker, is most of the win.
+- Checking claims with real traces rather than counters. The trace showed the long tasks move to the worker lane instead of disappearing, and pinned the last 70-100 ms main-thread task to receiving the parsed rows.
+
+### What I would change
+- Rows still arrive on the main thread as 100,000 objects in one structured clone, which is the one long task left. Since the worker already owns the rows, I would keep them there and send only the visible window (or columnar typed arrays) to the main thread, which also removes the second copy.
+- The first all-column filter builds the search text on demand (about 240 ms in Node, 800 ms end to end in the browser). It should be built during the parse or warmed right after it, so no user action pays for it.
+- `yarn measure` takes about 13 minutes, almost all in the non-virtualized modes that freeze for 90 s. I would cap those modes at a smaller row count or a timeout and record "over N s", so the benchmark is cheap enough to run in CI on every change.
+- The benchmark and the profiles are separate scripts with separate runs, so the README shows two slightly different sets of numbers. One run that records traces and derives the medians from them would give one source of truth.
+- Sort and filter state lives only in React state. Putting it in the URL would make a view shareable and survive reload, and would have made the Playwright scripts simpler (open the URL instead of clicking).
+- Fixed 32 px rows and one-line notes were the right call for a POC, but a real table needs resizable columns and wrapped text. I would decide early whether `measureElement` is acceptable, because it changes how the scroll height and "rows on screen" maths work.
+
+### Interview talking points
+- Why parsing in a worker is not enough on its own: with every row in the DOM, blocking was about the same on either thread, because rendering 1.1M cells dominates. Virtualize first, then move CPU work off the main thread.
+- Streaming parsing: `fetch` body as a `ReadableStream`, `TextDecoder` with `{ stream: true }`, an incremental state machine that survives any chunk split, and progress throttled in the worker rather than the UI.
+- Transferables versus structured clone: what each costs, why indices are transferable and row objects are not, and when to switch to columnar typed arrays.
+- Stale-result handling as three layers (debounce, drop superseded work in the worker, request ids on return) and why debounce alone fails when a query is slower than typing.
+- Stable sorting in both directions with an index tie-break, and why negating the comparator reverses ties.
+- Measuring responsiveness: long tasks and Total Blocking Time from a `PerformanceObserver`, `performance.mark()` to bracket actions, and Chrome traces to see which thread did the work. Off the main thread is not faster, it is non-blocking.
+- Limits of the approach: browser maximum element height caps a single scroll element near 500k-1M rows at 32 px, and server-sized data belongs in an API, a database, or DuckDB-Wasm in the worker.
+- 2026-12-20 (W8 Sun): Add weekly review for 100k-row big table POC
