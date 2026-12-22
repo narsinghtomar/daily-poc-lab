@@ -1,7 +1,10 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatSince, type Connectivity } from './src/network/connectivity.ts';
 import { useConnectivity } from './src/network/useConnectivity.ts';
+import { appQueue } from './src/queue/appQueue.ts';
+import { randomId } from './src/queue/mutationQueue.ts';
+import { usePendingMutations } from './src/queue/useMutationQueue.ts';
 import { appStore } from './src/storage/mmkvStore.ts';
 
 const STATUS_COLORS: Record<Connectivity, string> = {
@@ -10,8 +13,18 @@ const STATUS_COLORS: Record<Connectivity, string> = {
   unknown: '#718096',
 };
 
+function queueSampleNote() {
+  appQueue.enqueue({
+    kind: 'create',
+    entity: 'note',
+    entityId: randomId(),
+    payload: { title: 'Sample note' },
+  });
+}
+
 export default function App() {
   const { status, type, lastOnlineAt } = useConnectivity(appStore);
+  const pending = usePendingMutations(appQueue);
 
   return (
     <View style={styles.container}>
@@ -25,6 +38,10 @@ export default function App() {
       </View>
       <Text style={styles.detail}>Connection: {type}</Text>
       <Text style={styles.detail}>Last online: {status === 'online' ? 'now' : formatSince(lastOnlineAt, Date.now())}</Text>
+      <Text style={styles.detail}>Pending writes: {pending.length}</Text>
+      <Pressable style={styles.button} accessibilityRole="button" onPress={queueSampleNote}>
+        <Text style={styles.buttonText}>Queue a sample note</Text>
+      </Pressable>
       <StatusBar style="auto" />
     </View>
   );
@@ -41,5 +58,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 22, fontWeight: '600' },
   pill: { paddingHorizontal: 16, paddingVertical: 6, borderRadius: 999 },
   pillText: { color: '#fff', fontWeight: '700', letterSpacing: 1 },
+  button: { paddingHorizontal: 20, paddingVertical: 12, borderRadius: 8, backgroundColor: '#2b6cb0' },
+  buttonText: { color: '#fff', fontWeight: '600' },
   detail: { fontSize: 15, color: '#4a5568' },
 });
