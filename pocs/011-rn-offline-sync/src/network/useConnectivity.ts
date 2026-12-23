@@ -12,7 +12,7 @@ export interface ConnectivityInfo {
 }
 
 /**
- * Live connectivity for the UI and, later, the replay loop.
+ * Live connectivity for the UI and the replayer.
  * Writes the last-online timestamp to storage on every switch to online, so
  * an app opened offline can still say how stale its data is.
  */

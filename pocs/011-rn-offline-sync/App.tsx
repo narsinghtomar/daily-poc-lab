@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatSince, type Connectivity } from './src/network/connectivity.ts';
@@ -6,6 +7,7 @@ import { appQueue } from './src/queue/appQueue.ts';
 import { randomId } from './src/queue/mutationQueue.ts';
 import { usePendingMutations } from './src/queue/useMutationQueue.ts';
 import { appStore } from './src/storage/mmkvStore.ts';
+import { appReplayer, STALE_NOTE } from './src/sync/appReplayer.ts';
 
 const STATUS_COLORS: Record<Connectivity, string> = {
   online: '#1f9d55',
@@ -20,11 +22,23 @@ function queueSampleNote() {
     entityId: randomId(),
     payload: { title: 'Sample note' },
   });
+  void appReplayer.run();
+}
+
+/** Edits a note using an old version of it, so the server reports a conflict. */
+function queueStaleEdit() {
+  appQueue.enqueue({ kind: 'update', ...STALE_NOTE, payload: { title: 'Edited from an old copy' } });
+  void appReplayer.run();
 }
 
 export default function App() {
   const { status, type, lastOnlineAt } = useConnectivity(appStore);
   const pending = usePendingMutations(appQueue);
+  const refused = pending.filter((m) => m.issue).length;
+
+  useEffect(() => {
+    void appReplayer.setOnline(status === 'online');
+  }, [status]);
 
   return (
     <View style={styles.container}>
@@ -39,8 +53,12 @@ export default function App() {
       <Text style={styles.detail}>Connection: {type}</Text>
       <Text style={styles.detail}>Last online: {status === 'online' ? 'now' : formatSince(lastOnlineAt, Date.now())}</Text>
       <Text style={styles.detail}>Pending writes: {pending.length}</Text>
+      <Text style={styles.detail}>Refused by server: {refused}</Text>
       <Pressable style={styles.button} accessibilityRole="button" onPress={queueSampleNote}>
         <Text style={styles.buttonText}>Queue a sample note</Text>
+      </Pressable>
+      <Pressable style={styles.button} accessibilityRole="button" onPress={queueStaleEdit}>
+        <Text style={styles.buttonText}>Queue a stale edit</Text>
       </Pressable>
       <StatusBar style="auto" />
     </View>

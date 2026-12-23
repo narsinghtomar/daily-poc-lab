@@ -123,3 +123,44 @@ test('subscribers hear about changes until they unsubscribe', () => {
 test('random ids do not repeat', () => {
   assert.equal(new Set(Array.from({ length: 1_000 }, randomId)).size, 1_000);
 });
+
+test('settle removes the write and moves later writes to that record to the new version', () => {
+  const store = createMemoryStore();
+  const queue = open(store);
+  const edit = (entityId: string, baseVersion: number): NewMutation => ({
+    kind: 'update',
+    entity: 'note',
+    entityId,
+    payload: {},
+    baseVersion,
+  });
+  const first = queue.enqueue(edit('a', 1));
+  queue.enqueue(edit('b', 1));
+  queue.enqueue(edit('a', 1));
+  queue.enqueue(edit('a', 5)); // made after reading a newer copy
+  queue.settle(first, 2);
+  assert.deepEqual(queue.list().map((m) => m.baseVersion), [1, 2, 5]);
+  assert.deepEqual(open(store).list(), queue.list());
+});
+
+test('a crash before settle finishes keeps the write queued', () => {
+  const store = createMemoryStore();
+  let crash = false;
+  const flaky: KeyValueStore = {
+    ...store,
+    remove: (key) => {
+      if (crash) throw new Error('killed');
+      store.remove(key);
+    },
+  };
+  const queue = open(flaky);
+  const a = queue.enqueue(note('a'));
+  crash = true;
+  assert.throws(() => queue.settle(a, 1), /killed/);
+  assert.deepEqual(open(store).list(), [a]);
+});
+
+test('markIssue on a write that is gone does nothing', () => {
+  const queue = open(createMemoryStore());
+  assert.equal(queue.markIssue('nope', { reason: 'rejected', message: 'x' }), false);
+});
