@@ -13,9 +13,15 @@ const server = createDemoServer([
   },
 ]);
 
+/** The demo server answers at once. A short delay makes the "Sending" status visible. */
+const DEMO_LATENCY_MS = 800;
+
 /** The app's only replayer. Two of them on one queue would break the ordering. */
 export const appReplayer = createReplayer({
   queue: appQueue,
-  send: server.send,
+  send: async (mutation) => {
+    await new Promise((resolve) => setTimeout(resolve, DEMO_LATENCY_MS));
+    return server.send(mutation);
+  },
   onError: (error) => console.warn('Replay stopped, the write stays queued', error),
 });

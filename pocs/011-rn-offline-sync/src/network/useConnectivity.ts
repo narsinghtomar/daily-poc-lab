@@ -13,8 +13,8 @@ export interface ConnectivityInfo {
 
 /**
  * Live connectivity for the UI and the replayer.
- * Writes the last-online timestamp to storage on every switch to online, so
- * an app opened offline can still say how stale its data is.
+ * Writes the last-online timestamp to storage on every switch to or from
+ * online, so an app opened offline can still say how stale its data is.
  */
 export function useConnectivity(store: KeyValueStore): ConnectivityInfo {
   const net = useNetInfo();
@@ -23,9 +23,15 @@ export function useConnectivity(store: KeyValueStore): ConnectivityInfo {
 
   useEffect(() => {
     if (status !== 'online') return;
-    const now = Date.now();
-    recordLastOnline(store, now);
-    setLastOnlineAt(now);
+    const record = () => {
+      const now = Date.now();
+      recordLastOnline(store, now);
+      setLastOnlineAt(now);
+    };
+    record();
+    // Again when the connection drops, or "last online" would show when the
+    // online period started instead of when it ended.
+    return record;
   }, [status, store]);
 
   return { status, type: net.type, lastOnlineAt };

@@ -170,3 +170,33 @@ test('a reconnect during a send that then fails is not lost', async () => {
   assert.equal(await pass, 'drained');
   assert.deepEqual(sent, ['a', 'a']);
 });
+
+test('activity reports the write being sent, then clears', async () => {
+  const { queue, replayer } = setup();
+  const a = queue.enqueue(create('a'));
+  const b = queue.enqueue(edit('missing', 'x'));
+  const seen: unknown[] = [];
+  const unsubscribe = replayer.subscribe(() => seen.push(replayer.activity()));
+  await replayer.setOnline(true);
+  assert.deepEqual(seen, [{ sendingId: a.id }, {}, { sendingId: b.id }, {}]);
+  unsubscribe();
+  queue.enqueue(create('c'));
+  await replayer.run();
+  assert.equal(seen.length, 4);
+});
+
+test('activity remembers a failed write until it is tried again', async () => {
+  let down = true;
+  const { queue, replayer } = setup((send) => async (m) => {
+    if (down) throw new Error('timeout');
+    return send(m);
+  });
+  const a = queue.enqueue(create('a'));
+  await replayer.setOnline(true);
+  assert.deepEqual(replayer.activity(), { failedId: a.id });
+  down = false;
+  const pass = replayer.run();
+  assert.deepEqual(replayer.activity(), { sendingId: a.id });
+  await pass;
+  assert.deepEqual(replayer.activity(), {});
+});

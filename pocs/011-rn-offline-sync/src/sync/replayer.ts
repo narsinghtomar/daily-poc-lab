@@ -20,11 +20,23 @@ export type SendMutation = (mutation: Mutation) => Promise<SendResult>;
  */
 export type ReplayOutcome = 'drained' | 'offline' | 'failed' | 'busy';
 
+/** What the replayer is doing right now. Kept in memory only: after a restart nothing is in flight. */
+export interface ReplayActivity {
+  /** The write being sent. */
+  sendingId?: string;
+  /** The write whose last attempt failed. Cleared when a new attempt starts. */
+  failedId?: string;
+}
+
 export interface Replayer {
   /** Report connectivity changes. Going online starts a pass. */
   setOnline(online: boolean): Promise<ReplayOutcome>;
   /** Starts a pass if online and idle. Call it after queueing a write. */
   run(): Promise<ReplayOutcome>;
+  /** The same object until the activity changes. */
+  activity(): ReplayActivity;
+  /** Calls `listener` when the activity changes. Returns the unsubscribe function. */
+  subscribe(listener: () => void): () => void;
 }
 
 export interface ReplayerOptions {
@@ -44,6 +56,13 @@ export function createReplayer({ queue, send, onError }: ReplayerOptions): Repla
   let online = false;
   let running = false;
   let requestedWhileRunning = false;
+  let activity: ReplayActivity = {};
+  const listeners = new Set<() => void>();
+
+  const setActivity = (next: ReplayActivity) => {
+    activity = next;
+    listeners.forEach((listener) => listener());
+  };
 
   async function run(): Promise<ReplayOutcome> {
     if (!online) return 'offline';
@@ -57,11 +76,14 @@ export function createReplayer({ queue, send, onError }: ReplayerOptions): Repla
       while (online) {
         const mutation = nextSendable(queue.list());
         if (!mutation) return 'drained';
+        setActivity({ sendingId: mutation.id });
         try {
           const result = await send(mutation);
           if (result.status === 'applied') queue.settle(mutation, result.version);
           else queue.markIssue(mutation.id, result.issue);
+          setActivity({});
         } catch (error) {
+          setActivity({ failedId: mutation.id });
           onError?.(error, mutation);
           // The connection may have dropped and come back during this send. That
           // reconnect found us busy, so honour it here instead of losing it.
@@ -80,6 +102,13 @@ export function createReplayer({ queue, send, onError }: ReplayerOptions): Repla
     setOnline(next) {
       online = next;
       return run();
+    },
+    activity: () => activity,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 }

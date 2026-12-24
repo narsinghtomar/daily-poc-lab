@@ -11,7 +11,7 @@ Field and mobile users often lose signal mid-task. If a write (create, edit, del
 - A small `KeyValueStore` interface (`src/storage/kvStore.ts`) that MMKV implements on device and an in-memory store implements in tests, so persistence logic runs in plain Node
 - `readJson` validates stored values on read: missing keys return `undefined`, and corrupt JSON or a value with the wrong shape (for example from an older app version) is removed so it cannot crash every launch
 - A dedicated MMKV instance (`id: 'offline-sync'`) for sync state, so it can be cleared on its own
-- `useConnectivity` hook: live status and connection type, plus a "last online" timestamp written to MMKV on every switch to online, so an app opened offline can still say how stale its data is
+- `useConnectivity` hook: live status and connection type, plus a "last online" timestamp written to MMKV on every switch to or from online, so an app opened offline can still say how stale its data is
 - Persistent first-in, first-out mutation queue (`src/queue/mutationQueue.ts`): each write is saved to MMKV before `enqueue` returns and is loaded again on launch
 - One MMKV key per write (`queue.mutation.<seq>`) instead of one big JSON array, so adding a write does not rewrite the whole queue and one damaged entry cannot take the others with it
 - Order comes from a sequence number, not the device clock, which users and networks can change
@@ -22,20 +22,23 @@ Field and mobile users often lose signal mid-task. If a write (create, edit, del
 - A refused write only holds back later writes to the same record. Other records carry on
 - Several offline edits to one record do not conflict with each other: when one is applied, the later ones move to the new version (`settle`)
 - An in-memory demo server (`src/sync/demoServer.ts`), used by the app and the tests, that applies each mutation id once and checks versions
-- Status screen with an online/offline/unknown pill, connection type, last online time, pending and refused write counts, and buttons that queue a sample note or an edit that will conflict
+- Offline banner (`src/ui/OfflineBanner.tsx`) that says how many changes will sync on reconnect and when the device was last online. It shows only when the device is known to be offline, not while NetInfo is still checking, and it does not count writes that reconnecting will not send
+- Sync status per write (`src/sync/syncStatus.ts`): Waiting, Sending, Retrying, On hold, Conflict or Rejected, each with a short reason. The status is worked out from the queue and the replayer's current activity instead of being stored, so it cannot disagree with the queue after a restart
+- The replayer reports which write is being sent or failed last through `activity()` and `subscribe()`, read with `useSyncExternalStore`
+- One screen with the network pill, the banner, the list of unsynced writes, and buttons that queue a sample note or an edit that will conflict. Every status has a text label, so color is never the only signal
 
 ## Run
 ```bash
 yarn install    # scaffolded from: yarn create expo-app . --template blank-typescript
-                # deps added with: yarn add @react-native-community/netinfo react-native-mmkv react-native-nitro-modules
+                # deps added with: yarn add @react-native-community/netinfo react-native-mmkv react-native-nitro-modules react-native-safe-area-context
 yarn android    # MMKV v4 is a native (Nitro) module, so this builds a dev client (expo run:android); Expo Go cannot load it
 yarn ios        # same on iOS (needs Xcode)
 yarn start      # Metro only, once a dev client is installed
-yarn test       # pure logic: connectivity mapping, last-online persistence, JSON store helpers, mutation queue, replay (node:test)
+yarn test       # pure logic: connectivity mapping, last-online persistence, JSON store helpers, mutation queue, replay, sync status (node:test)
 yarn typecheck
 ```
 
-To try it, toggle airplane mode (or turn off Wi-Fi on the simulator host): the pill switches to OFFLINE, and "Last online" keeps the time across an app restart. While offline, tap "Queue a sample note" a few times, force-quit and reopen: the pending count is still there. Go back online and it drops to 0. Tap "Queue a stale edit" to see a conflict: the write is refused and stays pending.
+To try it, toggle airplane mode (or turn off Wi-Fi on the simulator host): the pill switches to OFFLINE and the banner appears. Tap "Queue a sample note" a few times, force-quit and reopen: the notes are still listed as Waiting. Go back online and each one turns to Sending, then leaves the list (the demo server waits 800 ms per write so this is visible). Tap "Queue a stale edit" twice to see a Conflict, with the second edit On hold behind it.
 
 Limits for now: the demo server lives in memory, so it resets when the app restarts. There is no screen to resolve a refused write yet. A write that fails while the device stays online is tried again on the next reconnect or the next queued write, not on a timer.
 
@@ -44,7 +47,7 @@ Limits for now: the demo server lives in memory, so it resets when the app resta
 - Encrypt the MMKV instance with a key held in the Keychain / Keystore if queued writes contain personal data
 - Generate mutation ids with `expo-crypto` (`randomUUID`) instead of `Math.random`, since the server will use them as idempotency keys
 - Report the unreadable entry count to monitoring, and cap the queue size
-- Debounce flapping connectivity before triggering a replay
+- Debounce flapping connectivity before triggering a replay or showing the banner
 - Replace the demo server with an HTTP client that has a request timeout and maps 409 to conflict, other permanent 4xx to rejected, and 408, 429, 5xx and network errors to a retry
 - Retry failed sends on a timer with backoff and jitter, so a short server outage does not wait for the next reconnect
 - Save the version the server returns in the local copy of the record, so the next edit starts from it
@@ -57,13 +60,14 @@ Limits for now: the demo server lives in memory, so it resets when the app resta
 - Why versions and not timestamps for conflicts: device clocks are wrong often enough to silently drop someone's edit; a version check only asks "is this still the record you were looking at?"
 - Why one write at a time: sending in parallel is faster, but an edit could reach the server before the create it depends on
 - Why `settle` removes the write last: if the app dies halfway, the write is sent again with the same id, the server gives the same answer, and nothing is lost or applied twice
+- Why sync status is derived and not saved on each write: a stored "sending" flag would be wrong after a crash mid-send. Only the server's refusal is saved, because it cannot be worked out again
 - Why storage sits behind an interface: the queue logic gets unit tested in Node with an in-memory store, and the storage engine can change without touching it
 
 ## Daily plan
 - [x] Mon: Expo app, add netinfo + mmkv
 - [x] Tue: Persistent mutation queue stored in MMKV
 - [x] Wed: Replay on reconnect with ordering + conflict detection
-- [ ] Thu: Offline banner + per-item sync status UI
+- [x] Thu: Offline banner + per-item sync status UI
 - [ ] Fri: Queue unit tests (ordering, retry, dedupe)
 - [ ] Sat: README on conflict strategies (LWW vs server wins)
 - [ ] Sun: weekly review in DEVLOG.md
