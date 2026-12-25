@@ -25,6 +25,8 @@ Field and mobile users often lose signal mid-task. If a write (create, edit, del
 - Offline banner (`src/ui/OfflineBanner.tsx`) that says how many changes will sync on reconnect and when the device was last online. It shows only when the device is known to be offline, not while NetInfo is still checking, and it does not count writes that reconnecting will not send
 - Sync status per write (`src/sync/syncStatus.ts`): Waiting, Sending, Retrying, On hold, Conflict or Rejected, each with a short reason. The status is worked out from the queue and the replayer's current activity instead of being stored, so it cannot disagree with the queue after a restart
 - The replayer reports which write is being sent or failed last through `activity()` and `subscribe()`, read with `useSyncExternalStore`
+- Tests for the three promises of the queue (`src/sync/queueGuarantees.test.ts`): ordering (also when the device clock jumps back), retry (same write and same id on every attempt, also after a restart) and dedupe (the app dying after the server applied a write does not apply it twice)
+- A randomized test on top: 200 seeded runs mix lost requests, lost responses, failed disk removals and restarts, then check that the server applied every write exactly once and in order. A failure names its seed, so it can be repeated
 - One screen with the network pill, the banner, the list of unsynced writes, and buttons that queue a sample note or an edit that will conflict. Every status has a text label, so color is never the only signal
 
 ## Run
@@ -34,7 +36,7 @@ yarn install    # scaffolded from: yarn create expo-app . --template blank-types
 yarn android    # MMKV v4 is a native (Nitro) module, so this builds a dev client (expo run:android); Expo Go cannot load it
 yarn ios        # same on iOS (needs Xcode)
 yarn start      # Metro only, once a dev client is installed
-yarn test       # pure logic: connectivity mapping, last-online persistence, JSON store helpers, mutation queue, replay, sync status (node:test)
+yarn test       # pure logic: connectivity mapping, last-online persistence, JSON store helpers, mutation queue, replay, sync status, queue guarantees (node:test)
 yarn typecheck
 ```
 
@@ -50,6 +52,7 @@ Limits for now: the demo server lives in memory, so it resets when the app resta
 - Debounce flapping connectivity before triggering a replay or showing the banner
 - Replace the demo server with an HTTP client that has a request timeout and maps 409 to conflict, other permanent 4xx to rejected, and 408, 429, 5xx and network errors to a retry
 - Retry failed sends on a timer with backoff and jitter, so a short server outage does not wait for the next reconnect
+- Have the API store idempotency keys in the same transaction as the write, and keep them longer than a device is likely to stay offline
 - Save the version the server returns in the local copy of the record, so the next edit starts from it
 
 ## Interview talking points
@@ -60,6 +63,9 @@ Limits for now: the demo server lives in memory, so it resets when the app resta
 - Why versions and not timestamps for conflicts: device clocks are wrong often enough to silently drop someone's edit; a version check only asks "is this still the record you were looking at?"
 - Why one write at a time: sending in parallel is faster, but an edit could reach the server before the create it depends on
 - Why `settle` removes the write last: if the app dies halfway, the write is sent again with the same id, the server gives the same answer, and nothing is lost or applied twice
+- Why "exactly once" needs both sides: the device can only promise to send at least once, because a lost response looks the same as a lost request. The server ignoring repeated ids is what turns that into one effect
+- Why dedupe goes by id and not by content: two identical edits can both be intended, so only a repeated id is a duplicate
+- Why a seeded random test next to the example tests: the bugs in a sync queue sit in combinations (response lost, then a restart, then another edit) that nobody thinks to write by hand
 - Why sync status is derived and not saved on each write: a stored "sending" flag would be wrong after a crash mid-send. Only the server's refusal is saved, because it cannot be worked out again
 - Why storage sits behind an interface: the queue logic gets unit tested in Node with an in-memory store, and the storage engine can change without touching it
 
@@ -68,6 +74,6 @@ Limits for now: the demo server lives in memory, so it resets when the app resta
 - [x] Tue: Persistent mutation queue stored in MMKV
 - [x] Wed: Replay on reconnect with ordering + conflict detection
 - [x] Thu: Offline banner + per-item sync status UI
-- [ ] Fri: Queue unit tests (ordering, retry, dedupe)
+- [x] Fri: Queue unit tests (ordering, retry, dedupe)
 - [ ] Sat: README on conflict strategies (LWW vs server wins)
 - [ ] Sun: weekly review in DEVLOG.md
