@@ -5,3 +5,4 @@
 - 2026-12-23 (W9 Wed): Replay queued writes in order on reconnect and detect version conflicts
 - 2026-12-24 (W9 Thu): Add offline banner and per-item sync status list
 - 2026-12-25 (W9 Fri): Add queue tests for ordering, retry and dedupe with random failures
+- 2026-12-26 (W9 Sat): Document conflict strategies and compare last write wins with server wins
