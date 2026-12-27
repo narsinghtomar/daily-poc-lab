@@ -1,6 +1,6 @@
 # 011 · Offline mutation queue with NetInfo + MMKV
 
-**Stack:** React Native · **Week:** 9 · **Status:** in progress
+**Stack:** React Native · **Week:** 9 · **Status:** done
 
 ## Problem
 Field and mobile users often lose signal mid-task. If a write (create, edit, delete) fails while offline, it is either lost or the user is blocked. This POC queues writes on the device, keeps them across app restarts, sends them in order when the connection returns, and detects when someone else changed the same record in the meantime.
@@ -131,4 +131,4 @@ The choice is per field or record type, not per app. Counters and lists are ofte
 - [x] Thu: Offline banner + per-item sync status UI
 - [x] Fri: Queue unit tests (ordering, retry, dedupe)
 - [x] Sat: README on conflict strategies (LWW vs server wins)
-- [ ] Sun: weekly review in DEVLOG.md
+- [x] Sun: weekly review in DEVLOG.md
