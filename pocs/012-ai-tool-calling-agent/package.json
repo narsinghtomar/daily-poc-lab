@@ -5,6 +5,7 @@
   "description": "Tool-calling agent over a small REST API",
   "scripts": {
     "api": "node src/api/server.js",
+    "agent": "node src/agent/cli.js",
     "test": "node --test test/*.test.js"
   },
   "engines": {
