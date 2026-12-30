@@ -24,8 +24,8 @@ function createApiCaller({ baseUrl, fetchImpl, timeoutMs }) {
 
 /**
  * The tools the agent can use. `name`, `description` and `parameters` (JSON Schema)
- * go to the model; `run` stays here. The schemas guide the model but are not enforced
- * on this side: the API still checks every value.
+ * go to the model; `readOnly` and `run` stay here. The loop checks the arguments against
+ * the schema and asks the user before it runs a tool that is not `readOnly`.
  */
 function createTools({ baseUrl, fetchImpl = fetch, timeoutMs = 5000 }) {
   const callApi = createApiCaller({ baseUrl, fetchImpl, timeoutMs });
@@ -33,6 +33,7 @@ function createTools({ baseUrl, fetchImpl = fetch, timeoutMs = 5000 }) {
   return [
     {
       name: 'search_tickets',
+      readOnly: true,
       description:
         'Search support tickets, newest first. Returns { total, items }. If total is larger than the number of items, narrow the search or raise the limit.',
       parameters: {
@@ -40,6 +41,7 @@ function createTools({ baseUrl, fetchImpl = fetch, timeoutMs = 5000 }) {
         properties: {
           q: {
             type: 'string',
+            maxLength: 200,
             description: 'Words to look for in the title and description. Every word must appear, so use one or two keywords.',
           },
           status: { type: 'string', enum: ['open', 'closed'], description: 'Leave out to search both.' },
@@ -51,6 +53,7 @@ function createTools({ baseUrl, fetchImpl = fetch, timeoutMs = 5000 }) {
     },
     {
       name: 'get_ticket',
+      readOnly: true,
       description: 'Get one ticket by its id. Use it when the id is known; otherwise search first.',
       parameters: {
         type: 'object',
@@ -62,12 +65,13 @@ function createTools({ baseUrl, fetchImpl = fetch, timeoutMs = 5000 }) {
     },
     {
       name: 'create_ticket',
+      readOnly: false,
       description:
         'Create a new open ticket. This changes data: use it only when the user asks for a new ticket, and search for an existing one first.',
       parameters: {
         type: 'object',
         properties: {
-          title: { type: 'string', maxLength: 120, description: 'One line that says what is wrong.' },
+          title: { type: 'string', pattern: '\\S', maxLength: 120, description: 'One line that says what is wrong.' },
           description: { type: 'string', maxLength: 2000, description: 'Details the user gave. Do not make any up.' },
           priority: { type: 'string', enum: ['low', 'medium', 'high'], description: 'Default medium.' },
         },

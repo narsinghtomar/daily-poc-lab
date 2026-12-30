@@ -2,10 +2,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
+const { PassThrough } = require('node:stream');
 const { createApp } = require('../src/api/app');
 const { createTicketStore } = require('../src/api/ticketStore');
 const { createTools } = require('../src/agent/tools');
 const { createHttpModel } = require('../src/agent/model');
+const { createArgsCheck } = require('../src/agent/argsCheck');
+const { createTerminalConfirm } = require('../src/agent/confirm');
 const { runAgent } = require('../src/agent/loop');
 
 const call = (name, args, id = 'c1') => ({
@@ -45,6 +48,7 @@ async function withTools(fn) {
 }
 
 const toolResults = (messages) => messages.filter((m) => m.role === 'tool').map((m) => JSON.parse(m.content));
+const approve = async () => true;
 const countTickets = (store) => store.search({ limit: 1 }).total;
 
 test('answers without tools in one step', async () => {
@@ -58,7 +62,7 @@ test('runs each tool against the API and sends the results back', () => withTool
     wants(call('get_ticket', { id: 'T-1' }, 'c2'), call('create_ticket', { title: 'Follow up' }, 'c3')),
     says('Created T-6'),
   );
-  const result = await runAgent({ task: 'Follow up on the mobile bug', model, tools });
+  const result = await runAgent({ task: 'Follow up on the mobile bug', model, tools, confirmWrite: approve });
 
   assert.deepEqual([result.status, result.answer, result.steps], ['done', 'Created T-6', 3]);
   const [search, ticket, created] = toolResults(model.seen[2]);
@@ -79,7 +83,7 @@ test('a model that never stops asking for tools is stopped at maxSteps', () => w
 
 test('a write asked for on the last step is not run', () => withTools(async ({ store, tools }) => {
   const model = scriptedModel(wants(call('create_ticket', { title: 'Too late' })));
-  const result = await runAgent({ task: 'create', model, tools, maxSteps: 1 });
+  const result = await runAgent({ task: 'create', model, tools, maxSteps: 1, confirmWrite: approve });
   assert.equal(result.status, 'max_steps');
   assert.equal(countTickets(store), 5);
 }));
@@ -104,7 +108,7 @@ test('bad calls come back to the model as errors and the loop goes on', () => wi
   assert.equal(result.status, 'done');
   const errors = toolResults(model.seen[1]).map((r) => r.error);
   assert.deepEqual(errors.map((e) => e.code), [
-    'unknown_tool', 'invalid_arguments', 'invalid_arguments', 'invalid_request', 'not_found',
+    'unknown_tool', 'invalid_arguments', 'invalid_arguments', 'invalid_arguments', 'not_found',
   ]);
   assert.match(errors[0].message, /search_tickets, get_ticket, create_ticket/);
   assert.deepEqual(errors[3].details.map((d) => d.field).sort(), ['state', 'status']);
@@ -113,7 +117,7 @@ test('bad calls come back to the model as errors and the loop goes on', () => wi
 test('a cut-off or empty reply is not reported as an answer, and its calls are not run', () => withTools(async ({ store, tools }) => {
   const cutOff = { ...wants(call('create_ticket', { title: 'Half' })), finishReason: 'length' };
   for (const reply of [cutOff, says('The ticket is', 'length'), says('', 'stop')]) {
-    const result = await runAgent({ task: 'x', model: scriptedModel(reply), tools });
+    const result = await runAgent({ task: 'x', model: scriptedModel(reply), tools, confirmWrite: approve });
     assert.deepEqual([result.status, result.answer], ['incomplete', null]);
   }
   assert.equal(countTickets(store), 5);
@@ -171,4 +175,105 @@ test('model client fails on an HTTP error, a reply without a message, or missing
   await assert.rejects(withReply(Response.json({ choices: [] })).chat(input), /no message/);
   assert.throws(() => createHttpModel({ name: 'm' }), /AGENT_MODEL_URL/);
   assert.throws(() => createHttpModel({ url: 'u' }), /AGENT_MODEL_NAME/);
+});
+
+test('invalid arguments are refused before the user is asked or the API is called', async () => {
+  const unexpected = async () => { throw new Error('should not be called'); };
+  const tools = createTools({ baseUrl: 'http://api.test', fetchImpl: unexpected });
+  const model = scriptedModel(
+    wants(
+      call('create_ticket', { title: ' ', priority: 'urgent' }, 'a'),
+      call('create_ticket', {}, 'b'),
+      call('get_ticket', { id: '../users' }, 'c'),
+      call('search_tickets', { limit: 500, q: null }, 'd'),
+    ),
+    says('Sorry'),
+  );
+  const { messages } = await runAgent({ task: 'x', model, tools, confirmWrite: unexpected });
+  const errors = toolResults(messages).map((r) => r.error);
+  assert.ok(errors.every((e) => e.code === 'invalid_arguments'));
+  assert.deepEqual(errors.map((e) => e.details.map((d) => d.field)), [['title', 'priority'], ['title'], ['id'], ['limit', 'q']]);
+  assert.equal(errors[0].details[1].message, 'must be one of: low, medium, high');
+});
+
+test('only writes need approval, and the user sees exactly what will run', () => withTools(async ({ store, tools }) => {
+  const asked = [];
+  const model = scriptedModel(
+    wants(call('search_tickets', { q: 'csv' }), call('create_ticket', { title: 'CSV is empty', priority: 'high' }, 'c2')),
+    says('Created T-6'),
+  );
+  const confirmWrite = async (request) => {
+    assert.equal(countTickets(store), 5, 'asked before anything is saved');
+    asked.push(request);
+    return true;
+  };
+  await runAgent({ task: 'create', model, tools, confirmWrite });
+  assert.deepEqual(asked, [{ name: 'create_ticket', args: { title: 'CSV is empty', priority: 'high' } }]);
+  assert.equal(store.get('T-6').priority, 'high');
+}));
+
+test('a write runs only when the answer is exactly true, and the model is told', () => withTools(async ({ store, tools }) => {
+  for (const confirmWrite of [undefined, async () => false, async () => undefined, async () => 'no']) {
+    const model = scriptedModel(wants(call('create_ticket', { title: 'x' })), says('Not created'));
+    const result = await runAgent({ task: 'create', model, tools, confirmWrite });
+    assert.equal(result.status, 'done');
+    assert.equal(toolResults(result.messages)[0].error.code, 'not_approved');
+  }
+  assert.equal(countTickets(store), 5);
+}));
+
+test('a tool that is not marked read-only is treated as a write', async () => {
+  let ran = false;
+  const tool = {
+    name: 'close_all',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    run: async () => { ran = true; },
+  };
+  await runAgent({ task: 'x', model: scriptedModel(wants(call('close_all', {})), says('ok')), tools: [tool] });
+  assert.equal(ran, false);
+});
+
+test('argument check accepts the limits and refuses inherited names and near misses', () => {
+  const [search, get, create] = createTools({ baseUrl: 'http://api.test' }).map((t) => createArgsCheck(t.parameters));
+  for (const limit of [1, 20]) assert.deepEqual(search({ limit }), []);
+  for (const limit of [0, 21, 1.5, '5']) assert.equal(search({ limit }).length, 1, String(limit));
+  assert.deepEqual(create({ title: 'x'.repeat(120) }), []);
+  assert.equal(create({ title: 'x'.repeat(121) }).length, 1);
+  assert.equal(get({ id: 'T-1\n' }).length, 1);
+  assert.deepEqual(search(JSON.parse('{"__proto__":1,"toString":2}')).map((e) => e.field), ['__proto__', 'toString']);
+});
+
+test('a schema with a rule that would not be enforced is refused up front', () => {
+  const schema = (id, extra) => ({ type: 'object', properties: { id }, additionalProperties: false, ...extra });
+  assert.throws(() => createArgsCheck(schema({ type: 'string', format: 'email' })), /id uses format/);
+  assert.throws(() => createArgsCheck(schema({ type: 'array' })), /type array/);
+  assert.throws(() => createArgsCheck(schema({ type: 'string' }, { additionalProperties: true })), /additionalProperties/);
+  assert.throws(() => createArgsCheck(schema({ type: 'string' }, { oneOf: [] })), /oneOf/);
+});
+
+/** Answers the approval question with `typed`, or closes the input when it is null. */
+async function askInTerminal({ typed, isTTY = true, args = { title: 'x' } }) {
+  const input = Object.assign(new PassThrough(), { isTTY });
+  const output = Object.assign(new PassThrough(), { isTTY });
+  const answer = createTerminalConfirm({ input, output })({ name: 'create_ticket', args });
+  if (typed === null) input.end();
+  else input.write(`${typed}\n`);
+  return { approved: await answer, shown: String(output.read()) };
+}
+
+test('terminal approval takes only y or yes, and leaving the question ends the run', async () => {
+  for (const typed of ['y', 'YES', ' y ']) assert.equal((await askInTerminal({ typed })).approved, true, typed);
+  for (const typed of ['', 'n', 'yeah', 'ok']) assert.equal((await askInTerminal({ typed })).approved, false, typed);
+  await assert.rejects(askInTerminal({ typed: null }), /create_ticket was not run/);
+});
+
+test('without a terminal a write is refused, even if the input says yes', async () => {
+  const { approved, shown } = await askInTerminal({ typed: 'y', isTTY: false });
+  assert.equal(approved, false);
+  assert.match(shown, /needs a terminal/);
+});
+
+test('hidden characters in arguments are shown escaped', async () => {
+  const { shown } = await askInTerminal({ typed: 'n', args: { title: 'a\u001b[2Kb\u202ec\u009bd\ne' } });
+  assert.ok(shown.includes('title: "a\\u001b[2Kb\\u{202e}c\\u{9b}d\\ne"'), shown);
 });
