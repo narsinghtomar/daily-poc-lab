@@ -154,13 +154,16 @@ test('model client sends tool schemas without the code and returns the message u
     apiKey: 'k',
     fetchImpl: async (url, init) => {
       sent = { url, headers: init.headers, body: JSON.parse(init.body) };
-      return Response.json({ choices: [{ message, finish_reason: 'stop' }] });
+      return Response.json({
+        choices: [{ message, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 12, completion_tokens: 3 },
+      });
     },
   });
   const [tool] = createTools({ baseUrl: 'http://api.test' });
   const reply = await model.chat({ messages: [{ role: 'user', content: 'hi' }], tools: [tool] });
 
-  assert.deepEqual(reply, { message, finishReason: 'stop' });
+  assert.deepEqual(reply, { message, finishReason: 'stop', tokens: { input: 12, output: 3 } });
   assert.equal(sent.headers.authorization, 'Bearer k');
   assert.deepEqual(sent.body.tools, [{
     type: 'function',
