@@ -6,6 +6,7 @@
   "scripts": {
     "api": "node src/api/server.js",
     "agent": "node src/agent/cli.js",
+    "scenarios": "node scenarios/cli.js",
     "test": "node --test test/*.test.js"
   },
   "engines": {
