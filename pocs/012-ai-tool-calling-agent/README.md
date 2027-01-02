@@ -3,24 +3,18 @@
 **Stack:** AI / LLM · **Week:** 10 · **Status:** in progress
 
 ## Problem
-Letting a language model call an API is easy to demo and hard to make safe: it can send bad arguments, loop, spend too much, or change data nobody asked it to change. This POC builds a small agent for a support ticket API and adds the guardrails one at a time. So far it has the API, three tools, an agent loop that stops after a fixed number of steps, checks on every tool argument, human approval before anything is changed, a trace of what each step did and cost, and scripted scenarios that show each guardrail at work without a model key.
+Letting a language model call an API is easy to demo and hard to make safe: it can send bad arguments, loop, spend too much, or change data nobody asked it to change. This POC builds a small agent for a support ticket API and puts the guardrails in code, not in the prompt: a fixed number of steps, checks on every tool argument, human approval before anything is changed, and a trace of what each step did and cost. Scripted scenarios show each guardrail at work without a model key.
 
 ## What this POC shows
 
 **The agent** (`src/agent`)
 - Three tools, `search_tickets`, `get_ticket` and `create_ticket`, each with a description and a JSON Schema (`tools.js`)
 - A plain loop with no framework (`loop.js`): ask the model, run the tools it picks, send the results back, repeat
-- A max-steps guard. One step is one model call, 6 by default. Tools asked for on the last step are not run, because the model would never see the results
-- Arguments are checked against the tool's schema before anything runs (`argsCheck.js`). The model gets every bad field in one reply, in the same shape as the API's errors
-- The check covers only the schema rules the tools use. A schema with any other rule is refused at the start, so no rule is skipped without anyone noticing
-- Writes need approval from a person (`confirm.js`). The loop asks after the arguments are checked and shows exactly what will be sent. Only `y` or `yes` runs it
-- The safe choice is the default: a tool not marked `readOnly` counts as a write, and with no terminal to ask in, writes are refused
-- Control and invisible characters in the arguments are shown escaped, so text copied from a ticket cannot hide part of what is being approved
+- Guards around the model for steps, arguments and writes, described under [Guardrails](#guardrails)
 - Mistakes such as an unknown tool, broken JSON or a refused value go back to the model as an error it can act on. A model endpoint that fails ends the run
 - Every run ends as `done`, `max_steps` or `incomplete` (cut off, blocked or empty), so a half-finished reply is never shown as an answer
 - A trace of every run (`trace.js`): one line of JSON per step with token counts, model latency, and each tool call with its result and latency. A one-line total goes to stderr at the end
 - Failed steps are traced too, and calls that were skipped show up as `not_run`
-- The trace has argument names but never their values, the task, tool results or the answer, because those can hold customer data
 - Time spent waiting for approval is kept apart from tool time. Token counts the endpoint did not send are `null`, never 0
 - A trace file that cannot be opened stops the agent before the first model call. If writing fails later, it warns once and the run goes on
 - A small client for any chat-completions endpoint with tool support (`model.js`), so the model can be swapped by changing settings
@@ -56,6 +50,86 @@ Letting a language model call an API is easy to demo and hard to make safe: it c
 | `GET /tickets?q=&status=&limit=` | Search, newest first | Every word in `q` must appear in the title or description. `status` is `open` or `closed` |
 | `GET /tickets/:id` | Get one ticket | 404 `not_found` for an unknown id |
 | `POST /tickets` | Create a ticket | `title` is required; `description` and `priority` (`low`, `medium`, `high`) are optional |
+
+## Guardrails
+The model only proposes calls. Every proposal passes the same checks in the same order, and the model cannot skip one.
+
+```mermaid
+flowchart TD
+  M[Model replies] --> C{Cut off or blocked?}
+  C -- yes --> I[Stop: incomplete]
+  C -- no --> T{Asks for tools?}
+  T -- no --> A[Stop: done, or incomplete if empty]
+  T -- yes --> L{Last allowed step?}
+  L -- yes --> S[Stop: max_steps, tools not run]
+  L -- no --> V{Known tool, valid arguments?}
+  V -- no --> E[Error for the model]
+  V -- yes --> W{Read-only tool?}
+  W -- yes --> R[Run it]
+  W -- no --> H{Person says yes?}
+  H -- no --> E
+  H -- yes --> R
+  E --> N[Next step: send all results back]
+  R --> N
+  N --> M
+```
+
+| Risk | Guard | Where | What it does not cover |
+|---|---|---|---|
+| The model never finishes | One step is one model call, 6 by default. Tools asked for on the last step are not run, because the model would never see the results | `loop.js` | How many tools it asks for in one step |
+| Made-up tools, fields or values | Arguments are checked against the tool's schema before anything runs, and the model gets every bad field in one reply. A schema with a rule the check does not know is refused at the start | `argsCheck.js` | A valid value that is wrong, such as the id of another ticket |
+| A change nobody wanted | Writes need a `y` or `yes` from a person, who sees exactly what will be sent. A tool not marked `readOnly` counts as a write, and with no terminal to ask in, writes are refused | `loop.js`, `confirm.js` | A person who says yes without reading |
+| Text in a ticket gives the model orders | The prompt says to treat it as data, but the guard is approval: a fooled model still cannot write alone | `loop.js` | A wrong answer, or extra reads the text asked for |
+| Text that hides what is being approved | Control and invisible characters are shown escaped | `confirm.js` | Letters that look alike |
+| A write that is repeated after a lost reply | The error says the change may have been saved and tells the model to search first | `tools.js` | A model that ignores it. Only an idempotency key in the API would prevent the duplicate |
+| Half a reply shown as an answer | Every run ends as `done`, `max_steps` or `incomplete`, or fails with an error | `loop.js` | A complete answer that is wrong |
+| Customer data in logs | The trace has argument names but never their values, the task, tool results or the answer | `loop.js` | A name the model made up, which is logged as written |
+
+The prompt asks for good behaviour too, but it is not counted as a guard here. It makes the right path more likely; the code limits the damage when the model leaves it.
+
+## Cost control
+**Where the money goes.** The endpoint keeps no state, so each step sends the whole conversation again: the prompt, the tool definitions and every earlier tool result. Input grows with every step, and the total grows roughly with the square of the number of steps.
+
+With `first` as the size of the first request and `added` as what one step adds (a tool call and its result):
+```
+total input = steps * first + added * steps * (steps - 1) / 2
+```
+
+Measured request sizes when a scripted model repeats the same search until the limit. These are bytes of JSON, not tokens, because token counts depend on the model. The ratios are what matter:
+
+| Run | First request | Last request | All requests |
+|---|---|---|---|
+| 6 steps, 5 seed tickets per search | 2.2 kB | 9.1 kB | 34 kB |
+| 12 steps, 5 seed tickets per search | 2.2 kB | 17.4 kB | 117 kB |
+| 6 steps, 1 seed ticket per search | 2.2 kB | 4.5 kB | 20 kB |
+| 6 steps, 5 tickets of the maximum length | 2.2 kB | 59.7 kB | 186 kB |
+| 6 steps, 20 tickets of the maximum length | 2.2 kB | 229.2 kB | 694 kB |
+
+- Twice the steps cost 3.5 times as much, so the step limit is the first thing to set
+- The size of tool results matters more than the prompt. The same 6 steps cost 20 times more with long tickets and a high limit
+- The tool definitions are 1.6 kB of the first 2.2 kB, and every step pays for them, so each extra tool has a price even when it is never used
+
+**What keeps it down here**
+
+| Control | Effect |
+|---|---|
+| `AGENT_MAX_STEPS` | Limits the model calls for one task |
+| 5 results by default, 20 at most, with a `total` | The model can narrow a search instead of reading everything |
+| Length limits on titles and descriptions | One ticket cannot fill the conversation |
+| All bad fields in one error, with the allowed values | One step to fix a call, not one per field |
+| No automatic retry of model calls | A failing endpoint is not called again and again |
+| Settings and the trace file are checked first | A bad setup fails before the first paid call |
+
+**What is missing.** The step limit caps the number of calls, not their size. There is no token budget and no limit on output tokens, and one step can ask for many searches at once. Search also returns full descriptions, where a short extract would do because `get_ticket` has the rest.
+
+**Finding the cost of a run.** The trace has the token counts, so cost is a sum over its lines. This prints one line per run, with `null` when a count is missing (needs `jq`, prices are per million tokens):
+```bash
+jq -s --argjson in "$PRICE_IN" --argjson out "$PRICE_OUT" 'group_by(.run)[]
+  | { run: .[0].run, steps: length, end: .[-1].outcome,
+      cost: (if any(.[].model; .inputTokens == null or .outputTokens == null) then null
+             else (map(.model.inputTokens * $in + .model.outputTokens * $out) | add) / 1e6 end) }' agent-trace.log
+```
+Runs that end in `max_steps` are the first to look at: they used every step and gave no answer.
 
 ## Run
 ```bash
@@ -109,12 +183,16 @@ Limits for now:
 - Send approvals to a queue or chat, and record who approved which arguments and when
 - Rate limit per caller
 - Send the trace to the tracing system the team already uses (one span per step and per tool call) and pass the run id to the API, so both sides can be matched
-- Turn token counts into cost per task and alert when it jumps
+- Record the cost of every task next to its result, and alert when the average jumps
+- Return a short extract from search, and replace old tool results with a summary in long conversations
+- Keep the prompt and tool definitions the same at the start of every request, so an endpoint with prompt caching can charge less for them
 - Run a set of tasks against the real model on a schedule and before changing the model or the prompt, and track how often each one succeeds
-- Retry model calls on 429 and 5xx with backoff, and add a time limit and a token budget for each task next to the step limit
+- Retry model calls on 429 and 5xx with backoff, and add a time limit, a token budget and a cap on tool calls for each task next to the step limit
 
 ## Interview talking points
 - Why the loop needs a hard limit: the model decides when it is finished, so without one a confused model can call tools forever. Each step also resends the whole conversation, so late steps cost the most
+- Why cost grows faster than the number of steps: step 6 pays again for everything steps 1 to 5 read. In the measured run, 12 steps cost 3.5 times as much as 6
+- What to cut first when an agent is too expensive: the size of tool results, then the number of steps, then the tool list. The wording of the prompt is usually the smallest part
 - Why tools asked for on the last step are skipped: a write would change data and nobody would be told
 - Why tool errors go to the model but model errors end the run: the model can fix a bad argument, but it cannot fix its own endpoint being down
 - Why a failed create says "may or may not have been saved": a timeout does not mean nothing happened, and a blind retry can make a duplicate
@@ -138,5 +216,5 @@ Limits for now:
 - [x] Wed: Input validation on tool args, human confirm for write tools
 - [x] Thu: Trace log of each step (tokens, latency, tool calls)
 - [x] Fri: Scripted scenarios with mocked model responses
-- [ ] Sat: README on guardrails and cost control
+- [x] Sat: README on guardrails and cost control
 - [ ] Sun: weekly review in DEVLOG.md
